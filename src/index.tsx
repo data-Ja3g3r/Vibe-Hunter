@@ -22,6 +22,8 @@ import { CorrelationEngine } from './engines/correlation-engine';
 import { RiskEngine } from './engines/risk-engine';
 import { ExplanationEngine } from './engines/explanation-engine';
 import { AuditLogger } from './audit/audit-logger';
+import { KillChainEngine } from './frameworks/killchain-engine';
+import { FrameworkRegistry, FRAMEWORK_METADATA, ATTACK_TACTICS, ATTACK_TECHNIQUES, KILL_CHAIN_PHASES, NIST_FUNCTIONS, D3FEND_TACTICS, ATLAS_TACTICS } from './frameworks/framework-registry';
 
 // Connectors
 import { FalconConnector } from './connectors/falcon-connector';
@@ -40,6 +42,8 @@ const correlationEngine = new CorrelationEngine();
 const riskEngine = new RiskEngine();
 const explanationEngine = new ExplanationEngine();
 const auditLogger = new AuditLogger();
+const killChainEngine = new KillChainEngine();
+const frameworkRegistry = new FrameworkRegistry();
 
 // ─── Register Data Sources ──────────────────────────────────
 
@@ -285,6 +289,33 @@ app.post('/api/tools/hunt_execute', async (c) => {
     const allEntities = stepResults.flatMap(r => r.entities_found);
     const riskAssessment = riskEngine.assess(correlationResult, allEntities);
 
+    // ─── Kill Chain Analysis (auto-run) ──────────────────
+    let killChainSummary: any = null;
+    try {
+      const kcAnalysis = killChainEngine.analyze(allEntities, correlationResult, riskAssessment);
+      killChainSummary = {
+        analysis_id: kcAnalysis.analysis_id,
+        total_techniques: kcAnalysis.summary.total_techniques,
+        total_phases_active: kcAnalysis.summary.total_phases_active,
+        furthest_phase: kcAnalysis.summary.furthest_phase,
+        attack_sophistication: kcAnalysis.summary.attack_sophistication,
+        ai_relevant: kcAnalysis.summary.ai_relevant,
+        risk_amplifier: kcAnalysis.summary.risk_amplifier,
+        progression_score: kcAnalysis.attack_progression.progression_score,
+        velocity: kcAnalysis.attack_progression.velocity,
+        defensive_gap_pct: kcAnalysis.defensive_gaps.gap_percentage,
+        frameworks_used: kcAnalysis.summary.frameworks_used,
+        top_countermeasures: kcAnalysis.countermeasures.slice(0, 5).map(c => ({
+          priority: c.priority,
+          action: c.action,
+          framework: c.framework_source,
+        })),
+      };
+    } catch (e) {
+      // Kill chain analysis is supplementary - don't fail the execution
+      console.warn('Kill chain analysis failed:', e);
+    }
+
     // ─── Build Execution Record ──────────────────────────
     const execution: InvestigationExecution = {
       execution_id: correlationResult.execution_id,
@@ -329,6 +360,7 @@ app.post('/api/tools/hunt_execute', async (c) => {
         blast_radius: riskAssessment.blast_radius,
         recommended_actions: riskAssessment.recommended_actions,
       },
+      kill_chain: killChainSummary,
       correlation_id: correlationId,
     });
   } catch (err) {
@@ -536,6 +568,238 @@ app.get('/api/audit', (c) => {
 
   const entries = auditLogger.getEntries({ event_type: eventType, since: since || undefined, limit });
   return c.json({ success: true, entries, stats: auditLogger.getStats() });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// KILL CHAIN & MULTI-FRAMEWORK APIs
+// ═══════════════════════════════════════════════════════════════
+
+// Get all registered security frameworks
+app.get('/api/frameworks', (c) => {
+  return c.json({
+    success: true,
+    frameworks: Object.values(FRAMEWORK_METADATA),
+    kill_chain_matrix: frameworkRegistry.getKillChainMatrix(),
+    attack_tactics: ATTACK_TACTICS.map(t => ({
+      id: t.id, name: t.name, shortName: t.shortName, order: t.order,
+      kill_chain_phase: t.kill_chain_phase, nist_function: t.nist_function,
+    })),
+    kill_chain_phases: KILL_CHAIN_PHASES,
+    nist_functions: NIST_FUNCTIONS,
+    d3fend_tactics: D3FEND_TACTICS,
+    atlas_tactics: ATLAS_TACTICS,
+  });
+});
+
+// Analyze kill chain for a given investigation (by execution_id or ad-hoc query)
+app.post('/api/killchain/analyze', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { execution_id, query, techniques } = body;
+
+    let allEntities: any[] = [];
+    let correlationResult: any;
+    let plan: any;
+
+    if (execution_id && executionStore.has(execution_id)) {
+      const execution = executionStore.get(execution_id)!;
+      plan = planStore.get(execution.plan_id);
+      allEntities = execution.step_results.flatMap(r => r.entities_found);
+      correlationResult = correlationEngine.correlate(execution.step_results, plan?.intent?.investigation_type || 'threat_hunt');
+    } else if (query) {
+      // Auto-execute a quick plan
+      plan = planner.createPlan(query);
+      planStore.set(plan.plan_id, plan);
+      // Simulate minimal execution for framework analysis
+      allEntities = [];
+      correlationResult = correlationEngine.correlate([], plan.intent.investigation_type);
+    } else if (techniques && Array.isArray(techniques)) {
+      // Direct technique analysis (for interactive exploration)
+      // Build synthetic detection entities from technique IDs
+      allEntities = techniques.map((techId: string, i: number) => {
+        const tech = frameworkRegistry.getTechnique(techId);
+        if (!tech) return null;
+        const tactic = frameworkRegistry.getTactic(tech.tactic);
+        return {
+          entity_type: 'detection' as const,
+          id: `synth-${techId}-${i}`,
+          title: tech.name,
+          description: tech.description,
+          severity: tech.severity_base >= 80 ? 'critical' : tech.severity_base >= 60 ? 'high' : tech.severity_base >= 40 ? 'medium' : 'low',
+          confidence: 85,
+          tactic: tactic?.name.toLowerCase().replace(/\s+/g, '_'),
+          technique: techId,
+          technique_name: tech.name,
+          timestamp: { observed: new Date().toISOString() },
+          source: 'manual_analysis',
+          raw_ids: {},
+        };
+      }).filter(Boolean);
+      correlationResult = correlationEngine.correlate([], 'attack_chain_analysis');
+    } else {
+      return c.json({ error: 'Provide execution_id, query, or techniques[]' }, 400);
+    }
+
+    const analysis = killChainEngine.analyze(allEntities, correlationResult);
+    return c.json({ success: true, ...analysis });
+  } catch (err) {
+    return c.json({ error: `Kill chain analysis failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
+});
+
+// Get cross-framework mapping for a specific technique
+app.get('/api/frameworks/technique/:id', (c) => {
+  const techniqueId = c.req.param('id');
+  const mapping = frameworkRegistry.getFullMapping(techniqueId);
+
+  if (!mapping) {
+    return c.json({ error: `Technique ${techniqueId} not found` }, 404);
+  }
+
+  return c.json({
+    success: true,
+    mapping: {
+      technique: {
+        id: mapping.technique.id,
+        name: mapping.technique.name,
+        tactic: mapping.technique.tactic,
+        description: mapping.technique.description,
+        platforms: mapping.technique.platforms,
+        severity_base: mapping.technique.severity_base,
+        data_sources: mapping.technique.data_sources,
+      },
+      tactic: mapping.tactic ? {
+        id: mapping.tactic.id,
+        name: mapping.tactic.name,
+        order: mapping.tactic.order,
+      } : null,
+      kill_chain_phase: mapping.kill_chain ? {
+        id: mapping.kill_chain.id,
+        name: mapping.kill_chain.name,
+        order: mapping.kill_chain.order,
+        defensive_actions: mapping.kill_chain.defensive_actions,
+      } : null,
+      d3fend: mapping.d3fend.map(d => ({
+        id: d.id, name: d.name, tactic: d.tactic, description: d.description,
+      })),
+      capec: mapping.capec.map(p => ({
+        id: p.id, name: p.name, severity: p.severity, mitigations: p.mitigations,
+      })),
+      atlas: mapping.atlas.map(a => ({
+        id: a.id, name: a.name, tactic: a.tactic, description: a.description,
+      })),
+      nist_csf: mapping.nist_csf ? {
+        id: mapping.nist_csf.id, name: mapping.nist_csf.name,
+      } : null,
+      defensive_coverage: mapping.defensive_coverage,
+      ai_relevance: mapping.ai_relevance,
+    },
+  });
+});
+
+// Get all techniques for a specific tactic
+app.get('/api/frameworks/tactic/:shortName', (c) => {
+  const shortName = c.req.param('shortName');
+  const techniques = frameworkRegistry.getTechniquesByTactic(shortName);
+  const tactic = frameworkRegistry.getTactic(shortName);
+
+  if (!tactic) {
+    return c.json({ error: `Tactic ${shortName} not found` }, 404);
+  }
+
+  return c.json({
+    success: true,
+    tactic: { id: tactic.id, name: tactic.name, order: tactic.order },
+    techniques: techniques.map(t => ({
+      id: t.id, name: t.name, severity_base: t.severity_base,
+      platforms: t.platforms, data_sources: t.data_sources,
+      d3fend_count: t.d3fend_ids.length,
+      capec_count: t.capec_ids.length,
+      atlas_count: t.atlas_ids.length,
+    })),
+  });
+});
+
+// Search/browse techniques across all frameworks
+app.get('/api/frameworks/search', (c) => {
+  const q = (c.req.query('q') || '').toLowerCase().trim();
+  const tactic = c.req.query('tactic');
+  const minSeverity = parseInt(c.req.query('min_severity') || '0');
+  const limit = parseInt(c.req.query('limit') || '50');
+
+  let results = ATTACK_TECHNIQUES.map(t => {
+    const mapping = frameworkRegistry.getFullMapping(t.id);
+    return { technique: t, mapping };
+  }).filter(r => r.mapping !== null);
+
+  if (q) {
+    results = results.filter(r =>
+      r.technique.id.toLowerCase().includes(q) ||
+      r.technique.name.toLowerCase().includes(q) ||
+      r.technique.description.toLowerCase().includes(q)
+    );
+  }
+  if (tactic) {
+    results = results.filter(r => r.technique.tactic === tactic);
+  }
+  if (minSeverity > 0) {
+    results = results.filter(r => r.technique.severity_base >= minSeverity);
+  }
+
+  return c.json({
+    success: true,
+    total: results.length,
+    results: results.slice(0, limit).map(r => ({
+      id: r.technique.id,
+      name: r.technique.name,
+      tactic: r.technique.tactic,
+      description: r.technique.description,
+      severity_base: r.technique.severity_base,
+      platforms: r.technique.platforms,
+      kill_chain_phase: r.mapping?.kill_chain?.name || null,
+      d3fend: r.mapping?.d3fend.map(d => ({ id: d.id, name: d.name })) || [],
+      capec: r.mapping?.capec.map(p => ({ id: p.id, name: p.name })) || [],
+      atlas: r.mapping?.atlas.map(a => ({ id: a.id, name: a.name })) || [],
+      nist_function: r.mapping?.nist_csf?.name || null,
+      defensive_coverage: r.mapping?.defensive_coverage || 0,
+      ai_relevance: r.mapping?.ai_relevance || false,
+    })),
+  });
+});
+
+// Get ATT&CK matrix data (for Navigator-style view)
+app.get('/api/frameworks/matrix', (c) => {
+  const matrix = ATTACK_TACTICS.map(tactic => {
+    const techniques = frameworkRegistry.getTechniquesByTactic(tactic.shortName);
+    return {
+      tactic: {
+        id: tactic.id,
+        name: tactic.name,
+        shortName: tactic.shortName,
+        order: tactic.order,
+        kill_chain_phase: tactic.kill_chain_phase,
+        nist_function: tactic.nist_function,
+      },
+      techniques: techniques.map(t => ({
+        id: t.id,
+        name: t.name,
+        severity_base: t.severity_base,
+        platforms: t.platforms,
+        d3fend_count: t.d3fend_ids.length,
+        capec_count: t.capec_ids.length,
+        atlas_count: t.atlas_ids.length,
+        has_ai_threat: t.atlas_ids.length > 0,
+      })),
+      technique_count: techniques.length,
+    };
+  });
+
+  return c.json({
+    success: true,
+    total_tactics: matrix.length,
+    total_techniques: matrix.reduce((s, m) => s + m.technique_count, 0),
+    matrix,
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════

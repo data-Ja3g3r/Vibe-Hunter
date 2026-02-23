@@ -1,396 +1,132 @@
 # Enterprise Internal Hunting MCP Server
 
-## Reference Architecture - Reasoning-First Security Investigation Engine
-
-> **Live Dashboard**: [https://3000-istkkeqags5x82mm42cue-82b888ba.sandbox.novita.ai](https://3000-istkkeqags5x82mm42cue-82b888ba.sandbox.novita.ai)
-
 ## Project Overview
-
 - **Name**: Enterprise Internal Hunting MCP
-- **Goal**: Central reasoning, context, and orchestration layer for security investigations
-- **Architecture**: Reasoning-first MCP that treats downstream MCPs and APIs as interchangeable data-plane connectors
-- **Tech Stack**: Hono + TypeScript + Cloudflare Workers
+- **Goal**: Multi-framework security investigation engine that orchestrates across multiple data sources, performs cross-source correlation, risk assessment, and kill chain analysis using 6 security frameworks
+- **Status**: Active Development (v2.0)
 
-This is NOT a data platform. It is the **intelligence layer** that:
-- Plans investigations from natural language
-- Selects data sources dynamically
-- Correlates entities across vendors
-- Performs temporal reasoning and anomaly detection
-- Calculates risk and infers attack progression
-- Generates explainable, auditable narratives
+## URLs
+- **Dashboard**: http://localhost:3000
+- **Health**: http://localhost:3000/api/health
 
----
+## Features (Completed)
 
-## System Architecture
+### Core Investigation Engine
+- **hunt_plan** - NL query to deterministic investigation plan (intent parse, entity extraction, source selection, step generation)
+- **hunt_execute** - Orchestrated execution across Falcon, Okta, KQL, Databricks, REST APIs with auto kill chain analysis
+- **hunt_explain** - Full explainable narrative with reasoning steps, evidence chain, data gaps, recommendations
+- **mcp_discover** - Dynamic source discovery with health monitoring, circuit breakers, capability matrix
+- **source_select** - Intelligent source selection by entity type, latency, health
+- **entity_context** - Cross-source entity enrichment
 
-```
-+──────────────────────────────────────────────────────────────────+
-|                ENTERPRISE INTERNAL HUNTING MCP                    |
-|                (Reasoning & Orchestration Layer)                  |
-+──────────────────────────────────────────────────────────────────+
-|                                                                   |
-|  +────────────────────────────────────────────────────────────+  |
-|  |                   MCP TOOL INTERFACE                        |  |
-|  |  hunt_plan | hunt_execute | hunt_explain                   |  |
-|  |  mcp_discover | source_select | entity_context              |  |
-|  +────────────────────────────────────────────────────────────+  |
-|                            |                                      |
-|  +───────────+  +──────────────+  +────────────────────────+    |
-|  | INVESTIG. |  | ORCHESTRATION|  |  EXPLANATION ENGINE     |    |
-|  | PLANNER   |  |   ENGINE     |  |                         |    |
-|  | Intent    |  | Step exec    |  | Reasoning steps         |    |
-|  | Entity    |  | Parallel     |  | Evidence provenance     |    |
-|  | Classify  |  | Retry/fail   |  | Narrative generation    |    |
-|  +───────────+  +──────────────+  +────────────────────────+    |
-|                            |                                      |
-|  +───────────+  +──────────────+  +────────────────────────+    |
-|  | CORRELAT. |  | RISK ENGINE  |  |  SOURCE REGISTRY        |    |
-|  | ENGINE    |  |              |  |                         |    |
-|  | Dedup     |  | Signal fusion|  | Dynamic discovery       |    |
-|  | Cross-src |  | MITRE map    |  | Health monitoring       |    |
-|  | Temporal  |  | Attack stage |  | Circuit breakers        |    |
-|  | Anomaly   |  | Blast radius |  | Selection scoring       |    |
-|  +───────────+  +──────────────+  +────────────────────────+    |
-|                            |                                      |
-|  +────────────────────────────────────────────────────────────+  |
-|  |              ENTITY NORMALIZATION LAYER                     |  |
-|  |  Host | Identity | Detection | Session | Indicator | App   |  |
-|  +────────────────────────────────────────────────────────────+  |
-|                            |                                      |
-|  +────────────────────────────────────────────────────────────+  |
-|  |              CONNECTOR ABSTRACTION LAYER                    |  |
-|  |  IConnector: execute() + normalize() + healthCheck()        |  |
-|  +────────────────────────────────────────────────────────────+  |
-|                            |                                      |
-|  +────────────────────────────────────────────────────────────+  |
-|  |                    AUDIT & GOVERNANCE                       |  |
-|  |  Immutable audit trail | RBAC | Data lineage               |  |
-|  +────────────────────────────────────────────────────────────+  |
-+──────────────────────────────────────────────────────────────────+
-                             |
-      +──────────────────────+──────────────────────+
-      |                      |                      |
-+──────────+  +──────────+  +──────────+  +──────────+
-| FALCON   |  | OKTA MCP |  | KQL MCP  |  | REST API |
-| MCP      |  | (IdP)    |  | (SIEM)   |  | (custom) |
-+──────────+  +──────────+  +──────────+  +──────────+
-+──────────+  +──────────+  +──────────+
-| DATABRICK|  | CLOUD    |  | EMAIL    |
-| MCP      |  | MCP      |  | MCP      |
-+──────────+  +──────────+  +──────────+
-```
+### Multi-Framework Kill Chain Analysis (6 Frameworks)
+1. **MITRE ATT&CK v15.1** - 45+ enterprise techniques with cross-framework mappings
+2. **MITRE ATLAS v4.5** - 16 AI/ML adversarial techniques (LLM prompt injection, data poisoning, model theft)
+3. **MITRE D3FEND v1.0** - 32 defensive countermeasure techniques with gap analysis
+4. **Lockheed Martin Cyber Kill Chain** - 7-phase intrusion model with overlay visualization
+5. **CAPEC v3.9** - 25 common attack patterns with mitigation mapping
+6. **NIST CSF v2.0** - 5 cybersecurity functions (Identify/Protect/Detect/Respond/Recover)
 
----
+### Kill Chain Engine Capabilities
+- Kill chain overlay visualization (observed techniques on 7 phases)
+- Defensive gap analysis (ATT&CK → D3FEND coverage mapping)
+- AI threat surface assessment (ATLAS integration)
+- NIST CSF compliance mapping
+- CAPEC attack pattern attribution with complexity scoring
+- Attack progression scoring (velocity, furthest phase, predicted next stages)
+- Prioritized countermeasure recommendations from all 6 frameworks
+- Risk amplifier calculation based on chain progression
 
-## Layer Separation
+### Interactive Dashboard (8 Tabs)
+1. **Hunt** - NL investigation query with Plan/Execute/Explain pipeline
+2. **Kill Chain** - Multi-framework kill chain overlay with toggleable framework layers
+3. **ATT&CK Matrix** - Navigator-style interactive matrix (color by severity/defense/AI/platform)
+4. **Technique Explorer** - Search & browse techniques with cross-framework drill-down modal
+5. **Sources** - Real-time connector health, capabilities, and metrics
+6. **Tool Schema** - MCP tool interface definitions (JSON Schema)
+7. **Architecture** - System architecture diagram and design principles
+8. **Audit** - Immutable audit trail of all tool invocations
 
-### Layer 1: MCP Tool Interface
-The external-facing API. 6 tools that LLM clients call:
+### Investigation Pipeline
+- NL intent parsing with entity extraction (IP, hostname, email, username, hash, MITRE technique, CVE, domain)
+- 8 investigation types: alert triage, threat hunt, incident investigation, entity enrichment, attack chain analysis, blast radius, baseline comparison, IOC sweep
+- Parallel execution groups with dependency DAG
+- Cross-source entity correlation (dedup, fingerprint, link by hostname/FQDN/IP/UPN)
+- Temporal chain analysis with 1-hour sliding windows
+- Anomaly detection (geographic, temporal velocity, behavioral)
+- 7-factor weighted risk scoring
+- Blast radius estimation (isolated → organization-wide)
 
-| Tool | Purpose | Input | Output |
-|------|---------|-------|--------|
-| `hunt_plan` | Convert NL question to investigation plan | `{ query: string }` | Plan with steps, deps, sources |
-| `hunt_execute` | Execute plan across all sources | `{ plan_id \| query }` | Correlated results + risk |
-| `hunt_explain` | Generate explainable narrative | `{ execution_id \| query }` | Full evidence chain |
-| `mcp_discover` | List all registered connectors | `{}` | Source catalog + health |
-| `source_select` | Select best sources for intent | `{ entity_types[] }` | Ranked source selection |
-| `entity_context` | Enrich any security entity | `{ type, value }` | Multi-source entity context |
+### Data Connectors (5 Sources)
+- **CrowdStrike Falcon MCP** - Host detections, identity enrichment, threat intel
+- **Okta MCP** - Identity sessions, authentication logs, MFA status
+- **Azure KQL MCP** - KQL query execution, schema discovery
+- **Databricks MCP** - SQL analytics, data lake queries
+- **REST API (Threat Intel)** - IOC lookup, bulk sweep
 
-### Layer 2: Investigation Planner
-Converts intent to deterministic plans. AI-assisted for:
-- Entity extraction (IP, hostname, hash, MITRE technique, email)
-- Investigation type classification (8 types)
-- Urgency assessment
-- Scope determination
-
-### Layer 3: Orchestration Engine
-Executes plans with:
-- Parallel step execution (dependency DAG)
-- Per-source timeouts and retries
-- Circuit breaker failure handling
-- Fallback step support
-
-### Layer 4: Correlation Engine
-Cross-source intelligence:
-- Entity deduplication and merging
-- Cross-source link detection (same host/identity across vendors)
-- Temporal chain analysis (sliding window pattern detection)
-- Anomaly detection (geographic, behavioral, volumetric)
-
-### Layer 5: Risk Engine
-Signal fusion:
-- Detection severity scoring
-- MITRE ATT&CK stage inference (50+ technique mappings)
-- Asset criticality weighting
-- User privilege assessment
-- Attack progression scoring
-- Blast radius calculation
-- Recommended action generation
-
-### Layer 6: Explanation Engine
-Mandatory explainability:
-- Reasoning step trace
-- Evidence provenance (which source, which query)
-- Data gap identification
-- Confidence scoring with justification
-- Narrative generation (summary + detailed)
-
-### Layer 7: Audit & Governance
-Every action logged:
-- Immutable audit trail
-- Parameter sanitization (redacts tokens)
-- RBAC model (defined, ready for implementation)
-- Data classification tracking
-
----
-
-## Entity Normalization Model
-
-7 canonical entity types that ALL vendor data normalizes into:
-
-| Entity | Key Fields | Falcon Source | Okta Source | KQL Source |
-|--------|-----------|---------------|-------------|------------|
-| **Host** | hostname, ip, agent_id, os_type | device_id, hostname, platform | - | Computer, IPAddress |
-| **Identity** | username, email, upn, account_type | - | profile.login, status | UserPrincipalName |
-| **Detection** | title, severity, tactic, technique | detect_name, max_severity | - | AlertName, Severity |
-| **Session** | identity_id, source_ip, status, type | - | outcome.result, client.ip | ResultType, IPAddress |
-| **Network Indicator** | type, value, reputation | - | - | SourceIP, DestinationIP |
-| **Application** | name, category, risk_level | - | target.displayName | AppDisplayName |
-| **Data Asset** | name, classification, location | - | - | (Databricks) |
-
-Each entity carries:
-- `source`: Which connector provided it
-- `raw_ids`: Vendor-specific IDs for traceability
-- Timestamps with observed/ingested/source_generated
-
----
-
-## Data Flow: End-to-End Investigation
-
-```
-Analyst: "Is this credential access part of a larger attack?"
-    |
-[1] INTENT PARSING
-    Extract: entities, type=attack_chain_analysis, urgency=high
-    |
-[2] SOURCE SELECTION
-    Score sources -> Select: Falcon(P1), Okta(P1), KQL(P1), Databricks(P2)
-    |
-[3] PLAN GENERATION
-    6 steps with dependency DAG:
-    Parallel: [falcon_detections, okta_auth, kql_baseline, ioc_check]
-    Then: [correlate] -> [risk_assess]
-    |
-[4] PARALLEL EXECUTION
-    Falcon: 3 detections, 2 hosts
-    Okta: 1 identity, 5 sessions
-    KQL: 12 auth events, 2 alerts
-    ThreatIntel: 1 malicious IP
-    |
-[5] ENTITY NORMALIZATION
-    26 raw records -> 26 canonical entities
-    |
-[6] CORRELATION
-    Dedup -> 3 cross-source links, 2 temporal chains
-    Anomaly: geographic (3 countries), behavioral (fail->success)
-    |
-[7] RISK ASSESSMENT
-    Score: 78/100 (HIGH), Attack stage: lateral_movement
-    Blast radius: 4 hosts, 2 identities, limited scope
-    |
-[8] EXPLANATION
-    Full narrative with evidence chain, provenance, gaps, actions
-```
-
----
-
-## MCP Discovery & Capability Registry
-
-### Dynamic Source Registration
-
-```typescript
-// Register any MCP or REST API connector
-registry.register({
-  source_id: 'falcon-mcp',
-  source_name: 'CrowdStrike Falcon',
-  connector_type: 'mcp',              // or 'rest_api'
-  capabilities: {
-    entity_types: ['host', 'detection', 'network_indicator'],
-    operations: [
-      { operation_id: 'get_detections', ... },
-      { operation_id: 'search_hosts', ... },
-    ],
-    real_time: true,
-    data_retention_days: 90,
-  },
-  connection: {
-    mcp_server_url: 'stdio://falcon-mcp',
-    mcp_transport: 'stdio',
-    timeout_ms: 30000,
-    circuit_breaker_threshold: 5,
-  },
-});
-```
-
-### Source Selection Scoring
-
-Sources are scored (0-100) based on:
-- **Entity type coverage** (40 pts) - Does it provide what we need?
-- **Health status** (20 pts) - Is it healthy/degraded/down?
-- **Latency** (15 pts) - Can it respond in time?
-- **Real-time data** (10 pts) - Freshness bonus
-- **Preferred source** (15 pts) - Analyst preference
-- **Error rate penalty** (-20 pts max)
-
-### Circuit Breaker Pattern
-
-```
-CLOSED -> (failures > threshold) -> OPEN -> (30s cooldown) -> HALF_OPEN -> (success) -> CLOSED
-                                                             -> (failure) -> OPEN
-```
-
----
-
-## Failure Handling & Resilience
-
-| Pattern | Implementation |
-|---------|---------------|
-| **Circuit Breaker** | Per-source, opens after N consecutive failures, auto-recovers |
-| **Timeout** | Per-step configurable timeouts with plan-level max |
-| **Retry** | Per-step retry count with exponential backoff (connector level) |
-| **Fallback Steps** | Plan supports fallback_step_id for critical steps |
-| **Graceful Degradation** | Failed steps don't block investigation; marked in data gaps |
-| **Parallel Execution** | Independent steps run in parallel via dependency DAG |
-| **Health Monitoring** | Continuous latency tracking with p50/p99 stats |
-| **Error Rate Tracking** | Moving average error rate per source |
-
----
-
-## Security, Audit & Governance
-
-### Audit Trail
-Every tool invocation logged with:
-- Actor (user_id, IP, client_id)
-- Action (tool, operation, sanitized parameters)
-- Result (status, entities accessed, sources queried, duration)
-- Data classification
-- Correlation ID for tracing
-
-### Access Control (RBAC Model)
-```typescript
-interface AccessPolicy {
-  role: string;                  // "soc_analyst_l1", "hunt_lead", "admin"
-  allowed_tools: string[];
-  allowed_sources: string[];
-  max_time_range_days: number;
-  max_results_per_query: number;
-  can_access_raw_data: boolean;
-  data_classification_ceiling: string;
-  rate_limit_per_hour: number;
-}
-```
-
-### AI Usage Constraints
-AI is used ONLY for:
-- Investigation planning
-- Hypothesis generation
-- Source selection reasoning
-- Risk interpretation
-- Narrative explanation
-
-AI is NEVER used for:
-- Direct data retrieval
-- Executing vendor actions
-- Making destructive changes
-
----
+### Canonical Entity Model (7 Types)
+- HostEntity, IdentityEntity, DetectionEntity, SessionEntity, NetworkIndicator, ApplicationEntity, DataAssetEntity
 
 ## API Endpoints
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/health` | Server health + source status |
-| `POST` | `/api/tools/hunt_plan` | Create investigation plan |
-| `POST` | `/api/tools/hunt_execute` | Execute investigation |
-| `POST` | `/api/tools/hunt_explain` | Generate explanation |
-| `GET` | `/api/tools/mcp_discover` | Discover all sources |
-| `POST` | `/api/tools/source_select` | Select sources for intent |
-| `POST` | `/api/tools/entity_context` | Enrich entity |
-| `GET` | `/api/tools` | MCP tool schema definitions |
-| `GET` | `/api/audit` | Audit trail |
+| GET | `/api/health` | Health check with source status |
+| POST | `/api/tools/hunt_plan` | Create investigation plan |
+| POST | `/api/tools/hunt_execute` | Execute plan (includes kill chain) |
+| POST | `/api/tools/hunt_explain` | Generate narrative explanation |
+| GET | `/api/tools/mcp_discover` | Source discovery |
+| POST | `/api/tools/source_select` | Intelligent source selection |
+| POST | `/api/tools/entity_context` | Entity enrichment |
+| GET | `/api/tools` | MCP tool schemas |
+| GET | `/api/frameworks` | All framework metadata |
+| POST | `/api/killchain/analyze` | Kill chain analysis (by execution, query, or techniques) |
+| GET | `/api/frameworks/technique/:id` | Cross-framework technique mapping |
+| GET | `/api/frameworks/tactic/:shortName` | Techniques by tactic |
+| GET | `/api/frameworks/search` | Search/browse techniques (q, tactic, min_severity) |
+| GET | `/api/frameworks/matrix` | ATT&CK matrix data (Navigator view) |
+| GET | `/api/audit` | Audit trail entries |
 
----
-
-## Project Structure
+## Architecture
 
 ```
-src/
-  index.tsx                     # Main Hono app + all tool routes
-  core/
-    source-registry.ts          # Dynamic MCP/API discovery + selection
-    investigation-planner.ts    # Intent -> Plan conversion
-  engines/
-    correlation-engine.ts       # Cross-source entity correlation
-    risk-engine.ts              # Risk scoring + MITRE mapping
-    explanation-engine.ts       # Narrative generation
-  connectors/
-    base-connector.ts           # IConnector interface
-    falcon-connector.ts         # CrowdStrike Falcon normalization
-    okta-connector.ts           # Okta identity normalization
-    kql-connector.ts            # Azure KQL normalization (based on mcp-kql-server)
-    other-connectors.ts         # Databricks + generic REST API
-  models/
-    entities.ts                 # 7 canonical security entity types
-    investigation.ts            # Plan, execution, correlation, risk, explanation
-    connectors.ts               # Source registration, capabilities, health
-    audit.ts                    # Audit trail, RBAC, governance
-  audit/
-    audit-logger.ts             # Immutable audit logging
-public/
-  static/
-    app.js                      # Interactive dashboard
-    styles.css                  # Dashboard styles
+NL Query → Intent Parse → Plan → Parallel Exec → Correlate
+         → Risk Score → Kill Chain Analysis → Explain → Report
+
+6 Frameworks: ATT&CK + ATLAS + D3FEND + Kill Chain + CAPEC + NIST CSF
+5 Connectors: Falcon + Okta + KQL + Databricks + REST APIs
+3 Engines: Correlation + Risk + Explanation
+1 Kill Chain Engine with multi-framework overlay
 ```
 
----
+## Tech Stack
+- **Backend**: Hono + TypeScript (Cloudflare Workers compatible)
+- **Frontend**: Vanilla JS + Tailwind CSS + FontAwesome + Axios
+- **Dev**: Wrangler Pages Dev + PM2
+- **Frameworks**: 6 security frameworks with cross-mapping registry
 
-## Registered Data Sources
+## Pending / Not Yet Started
+- Databricks connector full implementation (stub ready)
+- Additional REST API connectors
+- Separate reasoning layer for converting NL to deterministic investigation plans (hypothesis generation, attack-chain inference, temporal reasoning)
+- Cross-source entity reconciliation rules
+- SOC-ready hardening (rate limiting, auth)
+- Integration and unit tests
+- Deployment automation (Cloudflare Pages)
+- Documentation site
 
-| Source | Type | Entity Types | Operations | Real-time |
-|--------|------|-------------|------------|-----------|
-| CrowdStrike Falcon | MCP | host, detection, indicator | 5 | Yes |
-| Okta Identity | MCP | identity, session, application | 4 | Yes |
-| Azure KQL (Sentinel/ADX) | MCP | detection, session, indicator, host, identity | 7 | No (5min) |
-| Databricks Analytics | MCP | detection, session, indicator, host, identity, data_asset | 4 | No (15min) |
-| Internal Threat Intel | REST API | network_indicator | 2 | Yes |
+## Development
 
----
+```bash
+# Build
+npm run build
 
-## Scalability Considerations
+# Start development server
+pm2 start ecosystem.config.cjs
 
-- **Stateless core**: All investigation state is per-request (stores are in-memory for reference; production uses D1/KV)
-- **Edge deployment**: Runs on Cloudflare Workers for global low-latency
-- **Parallel execution**: Dependency DAG enables parallel source queries
-- **Circuit breakers**: Prevent cascade failures across sources
-- **Bounded results**: All queries have configurable result limits
-- **Audit ring buffer**: Capped at 100K entries in-memory (production: persistent store)
+# Test
+curl http://localhost:3000/api/health
+```
 
----
-
-## Next Steps for Production
-
-1. **Connect real MCP servers**: Replace placeholder `callFalconMCP()` etc. with actual MCP protocol calls
-2. **Add MCP transport layer**: Implement stdio/SSE/streamable-http MCP client
-3. **Persistent storage**: Move plan/execution/audit stores to D1 or KV
-4. **Real RBAC**: Integrate with identity provider for access control
-5. **Webhook/streaming**: Add real-time alert ingestion for proactive hunting
-6. **ML baseline models**: Train per-entity behavioral baselines for anomaly detection
-7. **Custom connector SDK**: Publish SDK for teams to register their own MCP/API connectors
-
----
-
-## Deployment
-
-- **Platform**: Cloudflare Pages (Edge)
-- **Status**: Running (reference architecture)
-- **Last Updated**: 2026-02-23
+## Last Updated
+2026-02-23

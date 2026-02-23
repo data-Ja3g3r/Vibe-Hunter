@@ -22,67 +22,46 @@ import {
   HostEntity,
   IdentityEntity,
 } from '../models/entities';
+import {
+  FrameworkRegistry,
+  ATTACK_TECHNIQUES,
+  ATTACK_TACTICS,
+} from '../frameworks/framework-registry';
+import { KillChainEngine, type KillChainAnalysis } from '../frameworks/killchain-engine';
 
-// MITRE technique → tactic mapping (simplified but covering key techniques)
-const TECHNIQUE_TO_TACTIC: Record<string, MitreAttackStage> = {
-  'T1059': 'execution',
-  'T1059.001': 'execution',
-  'T1059.003': 'execution',
-  'T1053': 'persistence',
-  'T1053.005': 'persistence',
-  'T1078': 'initial_access',      // Valid Accounts
-  'T1078.001': 'initial_access',
-  'T1078.002': 'initial_access',
-  'T1110': 'credential_access',    // Brute Force
-  'T1110.001': 'credential_access',
-  'T1110.003': 'credential_access', // Password Spraying
-  'T1003': 'credential_access',    // OS Credential Dumping
-  'T1003.001': 'credential_access',
-  'T1021': 'lateral_movement',     // Remote Services
-  'T1021.001': 'lateral_movement', // RDP
-  'T1021.002': 'lateral_movement', // SMB
-  'T1021.004': 'lateral_movement', // SSH
-  'T1076': 'lateral_movement',     // Remote Desktop
-  'T1047': 'execution',            // WMI
-  'T1055': 'defense_evasion',      // Process Injection
-  'T1071': 'command_and_control',  // Application Layer Protocol
-  'T1041': 'exfiltration',         // Exfiltration Over C2
-  'T1048': 'exfiltration',         // Exfiltration Over Alternative Protocol
-  'T1567': 'exfiltration',         // Exfiltration Over Web Service
-  'T1486': 'impact',               // Data Encrypted for Impact (Ransomware)
-  'T1489': 'impact',               // Service Stop
-  'T1098': 'persistence',          // Account Manipulation
-  'T1136': 'persistence',          // Create Account
-  'T1068': 'privilege_escalation', // Exploitation for Privilege Escalation
-  'T1548': 'privilege_escalation', // Abuse Elevation Control Mechanism
-  'T1087': 'discovery',            // Account Discovery
-  'T1082': 'discovery',            // System Information Discovery
-  'T1083': 'discovery',            // File and Directory Discovery
-  'T1018': 'discovery',            // Remote System Discovery
-  'T1005': 'collection',           // Data from Local System
-  'T1114': 'collection',           // Email Collection
-  'T1560': 'collection',           // Archive Collected Data
-};
+// Build technique→tactic mapping dynamically from the framework registry
+const TECHNIQUE_TO_TACTIC: Record<string, MitreAttackStage> = {};
+for (const tech of ATTACK_TECHNIQUES) {
+  TECHNIQUE_TO_TACTIC[tech.id] = tech.tactic as MitreAttackStage;
+}
 
-// Attack stage ordering for progression inference
-const ATTACK_STAGE_ORDER: MitreAttackStage[] = [
-  'reconnaissance',
-  'resource_development',
-  'initial_access',
-  'execution',
-  'persistence',
-  'privilege_escalation',
-  'defense_evasion',
-  'credential_access',
-  'discovery',
-  'lateral_movement',
-  'collection',
-  'command_and_control',
-  'exfiltration',
-  'impact',
-];
+// Attack stage ordering derived from ATT&CK tactics (ordered)
+const ATTACK_STAGE_ORDER: MitreAttackStage[] = ATTACK_TACTICS
+  .sort((a, b) => a.order - b.order)
+  .map(t => t.shortName as MitreAttackStage);
 
 export class RiskEngine {
+  private frameworkRegistry: FrameworkRegistry;
+  private killChainEngine: KillChainEngine;
+
+  constructor() {
+    this.frameworkRegistry = new FrameworkRegistry();
+    this.killChainEngine = new KillChainEngine();
+  }
+
+  // ─── Kill Chain Analysis (new entry point) ─────────────────
+  
+  analyzeKillChain(
+    entities: SecurityEntity[],
+    correlation: CorrelationResult,
+    riskAssessment?: RiskAssessment
+  ): KillChainAnalysis {
+    return this.killChainEngine.analyze(entities, correlation, riskAssessment);
+  }
+
+  getKillChainEngine(): KillChainEngine {
+    return this.killChainEngine;
+  }
 
   // ─── Main Risk Assessment ────────────────────────────────
 
