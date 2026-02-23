@@ -1,4 +1,4 @@
-# Enterprise Internal Hunting MCP Server
+# Vibe Hunter - Enterprise Internal Hunting MCP Server
 
 ## Project Overview
 - **Name**: Vibe Hunter - Enterprise Internal Hunting MCP
