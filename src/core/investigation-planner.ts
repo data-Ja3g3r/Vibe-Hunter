@@ -297,7 +297,7 @@ export class InvestigationPlanner {
     if (sources.some(s => s.includes('falcon') || s.includes('defender'))) {
       steps.push(this.createStep('step-edr-detection', 
         'Retrieve detection details from EDR',
-        sources.find(s => s.includes('falcon')) || sources.find(s => s.includes('defender')) || sources[0],
+        sources.find(s => s.includes('falcon-mcp')) || sources.find(s => s.includes('defender')) || sources[0],
         'get_detections',
         { entities, time_range: intent.scope.time_range },
         ['detection', 'host']
@@ -337,16 +337,50 @@ export class InvestigationPlanner {
       ));
     }
 
+    // 5. NGSIEM: Search third-party logs (firewall, DNS, proxy, cloud, identity)
+    if (sources.some(s => s.includes('ngsiem'))) {
+      // Auth anomaly search across all identity sources in NGSIEM
+      if (entities.some(e => e.type === 'email' || e.type === 'username')) {
+        steps.push(this.createStep('step-ngsiem-auth',
+          'Search NGSIEM for auth anomalies across third-party identity logs (Okta, Entra, PingIdentity)',
+          'falcon-ngsiem',
+          'ngsiem_auth_anomalies',
+          { entities, time_range: intent.scope.time_range },
+          ['identity', 'session']
+        ));
+      }
+
+      // IOC sweep across all third-party logs in NGSIEM
+      if (entities.some(e => ['ip', 'domain', 'hash'].includes(e.type))) {
+        steps.push(this.createStep('step-ngsiem-ioc',
+          'Sweep IOCs across ALL NGSIEM third-party logs (firewall, DNS, proxy, cloud, network)',
+          'falcon-ngsiem',
+          'ngsiem_ioc_sweep',
+          { entities, indicators: entities.filter(e => ['ip', 'domain', 'hash'].includes(e.type)), time_range: intent.scope.time_range },
+          ['network_indicator', 'detection', 'host']
+        ));
+      }
+
+      // Firewall/proxy context
+      steps.push(this.createStep('step-ngsiem-firewall',
+        'Query firewall/proxy logs in NGSIEM for blocked connections and C2 indicators',
+        'falcon-ngsiem',
+        'ngsiem_firewall',
+        { entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'session']
+      ));
+    }
+
     return steps;
   }
 
   private generateThreatHuntSteps(intent: HuntIntent, sources: string[]): InvestigationStep[] {
     const steps: InvestigationStep[] = [];
 
-    // 1. Broad detection sweep
+    // 1. Broad detection sweep (Falcon FQL)
     steps.push(this.createStep('step-detection-sweep',
-      'Sweep for related detections across EDR',
-      sources.find(s => s.includes('falcon')) || sources[0] || '',
+      'Sweep for related detections across EDR (Falcon FQL API)',
+      sources.find(s => s === 'falcon-mcp') || sources[0] || '',
       'search_detections',
       { entities: intent.parsed_entities, time_range: intent.scope.time_range },
       ['detection', 'host']
@@ -381,6 +415,54 @@ export class InvestigationPlanner {
       ['network_indicator', 'session']
     ));
 
+    // 5. NGSIEM: Comprehensive third-party log search
+    if (sources.some(s => s.includes('ngsiem'))) {
+      // Process/endpoint hunt via NGSIEM (LOLBins, encoded commands)
+      steps.push(this.createStep('step-ngsiem-process',
+        'Hunt for suspicious process execution (LOLBins) in NGSIEM endpoint telemetry',
+        'falcon-ngsiem',
+        'ngsiem_process_hunt',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host']
+      ));
+
+      // Lateral movement via NGSIEM (RDP, SMB, WinRM, PsExec)
+      steps.push(this.createStep('step-ngsiem-lateral',
+        'Hunt for lateral movement patterns (RDP/SMB/WinRM/SSH/PsExec) in NGSIEM',
+        'falcon-ngsiem',
+        'ngsiem_lateral_movement',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['session', 'host', 'identity']
+      ));
+
+      // Data exfiltration via NGSIEM
+      steps.push(this.createStep('step-ngsiem-exfil',
+        'Detect data exfiltration (large outbound, DNS tunneling) in NGSIEM firewall/proxy/DNS logs',
+        'falcon-ngsiem',
+        'ngsiem_data_exfil',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'host']
+      ));
+
+      // DNS threat hunting via NGSIEM
+      steps.push(this.createStep('step-ngsiem-dns',
+        'Hunt for DNS threats (DGA, tunneling, IOC domain resolution) in NGSIEM DNS logs',
+        'falcon-ngsiem',
+        'ngsiem_dns_hunt',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'host']
+      ));
+
+      // Cloud audit trail via NGSIEM
+      steps.push(this.createStep('step-ngsiem-cloud',
+        'Analyze cloud audit trails (AWS CloudTrail, Azure Activity, GCP) in NGSIEM for privilege escalation',
+        'falcon-ngsiem',
+        'ngsiem_cloud_audit',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['identity', 'application', 'data_asset']
+      ));
+    }
+
     return steps;
   }
 
@@ -404,7 +486,7 @@ export class InvestigationPlanner {
   }
 
   private generateAttackChainSteps(intent: HuntIntent, sources: string[]): InvestigationStep[] {
-    return [
+    const steps = [
       ...this.generateAlertTriageSteps(intent, sources),
       this.createStep('step-lateral-movement', 'Detect lateral movement patterns',
         sources.find(s => s.includes('kql')) || sources[0] || '',
@@ -414,10 +496,39 @@ export class InvestigationPlanner {
         'internal:risk_engine', 'reconstruct_attack_chain', {},
         ['detection']),
     ];
+
+    // NGSIEM: Lateral movement and process execution (key indicators of attack chain progression)
+    if (sources.some(s => s.includes('ngsiem'))) {
+      steps.push(this.createStep('step-ngsiem-lateral',
+        'Hunt for lateral movement patterns (RDP/SMB/WinRM/SSH/PsExec) in NGSIEM',
+        'falcon-ngsiem',
+        'ngsiem_lateral_movement',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['session', 'host', 'identity']
+      ));
+
+      steps.push(this.createStep('step-ngsiem-process',
+        'Hunt for suspicious process execution (LOLBins) in NGSIEM endpoint telemetry',
+        'falcon-ngsiem',
+        'ngsiem_process_hunt',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host']
+      ));
+
+      steps.push(this.createStep('step-ngsiem-cloud',
+        'Analyze cloud audit trails (AWS/Azure/GCP) in NGSIEM for privilege escalation',
+        'falcon-ngsiem',
+        'ngsiem_cloud_audit',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['identity', 'application', 'data_asset']
+      ));
+    }
+
+    return steps;
   }
 
   private generateBlastRadiusSteps(intent: HuntIntent, sources: string[]): InvestigationStep[] {
-    return [
+    const steps: InvestigationStep[] = [
       this.createStep('step-compromised-entities', 'Identify all compromised entities',
         sources[0] || '', 'get_related_entities', 
         { entities: intent.parsed_entities, depth: intent.scope.max_depth },
@@ -427,10 +538,39 @@ export class InvestigationPlanner {
         'audit_data_access', { time_range: intent.scope.time_range },
         ['data_asset', 'application']),
     ];
+
+    // NGSIEM: Full blast radius assessment — lateral movement + data exfil + cloud changes
+    if (sources.some(s => s.includes('ngsiem'))) {
+      steps.push(this.createStep('step-ngsiem-lateral',
+        'NGSIEM: Map lateral movement spread from compromised hosts',
+        'falcon-ngsiem',
+        'ngsiem_lateral_movement',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['session', 'host', 'identity']
+      ));
+
+      steps.push(this.createStep('step-ngsiem-exfil',
+        'NGSIEM: Detect data exfiltration from compromised hosts (outbound transfers, DNS tunneling)',
+        'falcon-ngsiem',
+        'ngsiem_data_exfil',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'host']
+      ));
+
+      steps.push(this.createStep('step-ngsiem-cloud',
+        'NGSIEM: Audit cloud resource changes from compromised identities',
+        'falcon-ngsiem',
+        'ngsiem_cloud_audit',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['identity', 'application', 'data_asset']
+      ));
+    }
+
+    return steps;
   }
 
   private generateBaselineSteps(intent: HuntIntent, sources: string[]): InvestigationStep[] {
-    return [
+    const steps: InvestigationStep[] = [
       this.createStep('step-current-activity', 'Get current activity for entity',
         sources[0] || '', 'get_recent_activity',
         { entities: intent.parsed_entities, time_range: { start: new Date(Date.now() - 24*60*60*1000).toISOString(), end: new Date().toISOString() } },
@@ -441,6 +581,30 @@ export class InvestigationPlanner {
         { entities: intent.parsed_entities, baseline_days: 30 },
         ['session']),
     ];
+
+    // NGSIEM: Auth behaviour baseline across third-party identity logs
+    if (sources.some(s => s.includes('ngsiem'))) {
+      if (intent.parsed_entities.some(e => e.type === 'email' || e.type === 'username')) {
+        steps.push(this.createStep('step-ngsiem-auth',
+          'NGSIEM: Compare current auth behavior against historical baseline across all IdP logs',
+          'falcon-ngsiem',
+          'ngsiem_auth_anomalies',
+          { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+          ['identity', 'session']
+        ));
+      }
+
+      // Network baseline from firewall/proxy
+      steps.push(this.createStep('step-ngsiem-firewall',
+        'NGSIEM: Baseline network activity from firewall/proxy logs',
+        'falcon-ngsiem',
+        'ngsiem_firewall',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'session']
+      ));
+    }
+
+    return steps;
   }
 
   private generateIOCSweepSteps(intent: HuntIntent, sources: string[]): InvestigationStep[] {
@@ -453,6 +617,38 @@ export class InvestigationPlanner {
         { indicators: iocs, time_range: intent.scope.time_range },
         ['network_indicator', 'detection', 'host']));
     }
+
+    // NGSIEM: Cross-sweep IOCs across ALL third-party logs (firewall, DNS, proxy, cloud, network)
+    if (sources.some(s => s.includes('ngsiem'))) {
+      steps.push(this.createStep('step-ngsiem-ioc',
+        'NGSIEM: Sweep IOCs across ALL third-party logs (firewall, DNS, proxy, cloud, identity, network flow)',
+        'falcon-ngsiem',
+        'ngsiem_ioc_sweep',
+        { entities: intent.parsed_entities, indicators: iocs, time_range: intent.scope.time_range },
+        ['network_indicator', 'detection', 'host']
+      ));
+
+      // DNS-specific sweep for domain IOCs
+      if (iocs.some(i => i.type === 'domain')) {
+        steps.push(this.createStep('step-ngsiem-dns',
+          'NGSIEM: Hunt DNS logs for domain IOCs (resolution, DGA detection)',
+          'falcon-ngsiem',
+          'ngsiem_dns_hunt',
+          { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+          ['network_indicator', 'host']
+        ));
+      }
+
+      // Threat intel correlation for IOCs
+      steps.push(this.createStep('step-ngsiem-ti',
+        'NGSIEM: Correlate IOCs against NGSIEM data with threat-level categorization',
+        'falcon-ngsiem',
+        'ngsiem_threat_intel',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'detection']
+      ));
+    }
+
     return steps;
   }
 

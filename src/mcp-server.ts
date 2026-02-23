@@ -45,6 +45,7 @@ import { FalconConnector } from './connectors/falcon-connector.js';
 import { OktaConnector } from './connectors/okta-connector.js';
 import { KQLConnector } from './connectors/kql-connector.js';
 import { DatabricksConnector, RestAPIConnector } from './connectors/other-connectors.js';
+import { NGSIEMConnector, CQLQueryBuilder } from './connectors/ngsiem-connector.js';
 
 // ── Initialize (same as index.tsx) ──
 const registry = new SourceRegistry();
@@ -59,10 +60,13 @@ const falcon = new FalconConnector();
 const okta = new OktaConnector();
 const kql = new KQLConnector();
 const databricks = new DatabricksConnector();
+const ngsiem = new NGSIEMConnector();
+const cqlBuilder = new CQLQueryBuilder();
 registry.register(falcon.registration);
 registry.register(okta.registration);
 registry.register(kql.registration);
 registry.register(databricks.registration);
+registry.register(ngsiem.registration);
 
 const threatIntel = new RestAPIConnector({
   source_id: 'threat-intel-api',
@@ -439,6 +443,65 @@ server.tool(
             entity_types: s.capabilities.entity_types,
             operations: s.capabilities.operations.map((op: any) => op.operation_id),
           })),
+        }, null, 2),
+      }],
+    };
+  }
+);
+
+// ─── Tool 8: ngsiem_hunt ───────────────────────────────────
+
+server.tool(
+  'ngsiem_hunt',
+  'Search third-party logs in Falcon NGSIEM (LogScale) using CQL queries. Searches across firewall (Palo Alto, Fortinet), DNS (Infoblox, Umbrella), proxy (Zscaler), cloud audit (AWS CloudTrail, Azure Activity), identity (Okta, Entra), and network flow logs. Translates investigation parameters into CQL queries for the falcon-mcp search_ngsiem tool.',
+  {
+    operation: z.enum([
+      'ngsiem_ioc_sweep', 'ngsiem_auth_anomalies', 'ngsiem_lateral_movement',
+      'ngsiem_data_exfil', 'ngsiem_dns_hunt', 'ngsiem_cloud_audit',
+      'ngsiem_firewall', 'ngsiem_process_hunt', 'ngsiem_threat_intel', 'ngsiem_full_hunt',
+    ]).describe('NGSIEM operation: ioc_sweep (sweep IPs/domains/hashes across all logs), auth_anomalies (failed logins, impossible travel), lateral_movement (RDP/SMB/WinRM/SSH/PsExec), data_exfil (large outbound, DNS tunneling), dns_hunt (DGA, domain resolution), cloud_audit (AWS/Azure/GCP privilege changes), firewall (blocked connections, C2 ports), process_hunt (LOLBins, encoded commands), threat_intel (IOC correlation with threat levels), full_hunt (all of the above)'),
+    entities: z.array(z.object({
+      value: z.string(),
+      type: z.enum(['ip', 'domain', 'hash', 'email', 'username', 'hostname']),
+    })).optional().describe('Entities to investigate, e.g. [{"value":"10.0.1.50","type":"ip"}, {"value":"jsmith@co.com","type":"email"}]'),
+    time_range_hours: z.number().optional().describe('How many hours back to search (default: 168 = 7 days)'),
+  },
+  async ({ operation, entities, time_range_hours }) => {
+    const hours = time_range_hours || 168;
+    const now = new Date();
+    const start = new Date(now.getTime() - hours * 60 * 60 * 1000);
+    const timeRange = { start: start.toISOString(), end: now.toISOString() };
+
+    const params: Record<string, unknown> = {
+      entities: entities || [],
+      indicators: (entities || []).filter(e => ['ip', 'domain', 'hash'].includes(e.type)),
+      time_range: timeRange,
+    };
+
+    const queries = cqlBuilder.buildQueries(operation, params);
+
+    return {
+      content: [{
+        type: 'text' as const,
+        text: JSON.stringify({
+          operation,
+          query_count: queries.length,
+          time_range: timeRange,
+          queries: queries.map((q, i) => ({
+            index: i + 1,
+            description: q.description,
+            cql: q.cql,
+            repository: q.repository,
+            expected_fields: q.expected_fields,
+            falcon_mcp_tool: 'search_ngsiem',
+            falcon_mcp_args: {
+              query: q.cql,
+              repository: q.repository,
+              start: q.time_range.start,
+              end: q.time_range.end,
+            },
+          })),
+          note: 'In production, each CQL query is sent to falcon-mcp search_ngsiem tool. Results are normalized through NGSIEMConnector.normalize() into canonical SecurityEntity format, then correlated with data from other connectors (Falcon FQL detections, Okta identity, KQL Sentinel) by the CorrelationEngine.',
         }, null, 2),
       }],
     };

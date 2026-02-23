@@ -30,6 +30,7 @@ import { FalconConnector } from './connectors/falcon-connector';
 import { OktaConnector } from './connectors/okta-connector';
 import { KQLConnector } from './connectors/kql-connector';
 import { DatabricksConnector, RestAPIConnector } from './connectors/other-connectors';
+import { NGSIEMConnector, CQLQueryBuilder } from './connectors/ngsiem-connector';
 
 // Models
 import type { InvestigationPlan, InvestigationExecution, StepResult, HuntExplanation } from './models/investigation';
@@ -51,11 +52,13 @@ const falcon = new FalconConnector();
 const okta = new OktaConnector();
 const kql = new KQLConnector();
 const databricks = new DatabricksConnector();
+const ngsiem = new NGSIEMConnector();
 
 registry.register(falcon.registration);
 registry.register(okta.registration);
 registry.register(kql.registration);
 registry.register(databricks.registration);
+registry.register(ngsiem.registration);
 
 // Example: Register a custom REST API connector (e.g., Threat Intel)
 const threatIntel = new RestAPIConnector({
@@ -196,6 +199,7 @@ app.post('/api/tools/hunt_execute', async (c) => {
       'kql-mcp': kql,
       'databricks-mcp': databricks,
       'threat-intel-api': threatIntel,
+      'falcon-ngsiem': ngsiem,
     };
 
     // Execute parallel groups
@@ -861,6 +865,91 @@ app.get('/api/atlas/technique/:id', (c) => {
     case_studies: caseStudies,
     attack_mappings: attackMappings,
     tactic: ATLAS_TACTICS.find(t => t.name === technique.tactic) || null,
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// NGSIEM / CQL APIs — Third-party log search via Falcon LogScale
+// ═══════════════════════════════════════════════════════════════
+
+const cqlBuilder = new CQLQueryBuilder();
+
+// Generate CQL queries for a given operation (returns the queries that would be sent to search_ngsiem)
+app.post('/api/ngsiem/query', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { operation, entities, indicators, time_range } = body;
+
+    if (!operation) {
+      return c.json({ error: 'Missing required field: operation (string)' }, 400);
+    }
+
+    const params: Record<string, unknown> = {};
+    if (entities) params.entities = entities;
+    if (indicators) params.indicators = indicators;
+    if (time_range) params.time_range = time_range;
+
+    const queries = cqlBuilder.buildQueries(operation, params);
+
+    return c.json({
+      success: true,
+      operation,
+      query_count: queries.length,
+      queries: queries.map((q, i) => ({
+        index: i + 1,
+        cql: q.cql,
+        repository: q.repository,
+        time_range: q.time_range,
+        description: q.description,
+        expected_fields: q.expected_fields,
+        falcon_mcp_tool: 'search_ngsiem',
+        falcon_mcp_args: {
+          query: q.cql,
+          repository: q.repository,
+          start: q.time_range.start,
+          end: q.time_range.end,
+        },
+      })),
+      note: 'In production, each CQL query is sent to falcon-mcp search_ngsiem tool via MCP protocol',
+    });
+  } catch (err) {
+    return c.json({ error: `NGSIEM query build failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
+});
+
+// List all available NGSIEM operations
+app.get('/api/ngsiem/operations', (c) => {
+  const source = registry.getSource('falcon-ngsiem');
+  if (!source) return c.json({ error: 'NGSIEM connector not registered' }, 500);
+
+  return c.json({
+    success: true,
+    source_id: source.source_id,
+    source_name: source.source_name,
+    description: 'Falcon NGSIEM searches third-party logs ingested into LogScale: firewall, DNS, proxy, cloud audit trails, identity logs, network flow, and custom application logs. Queries are built as CQL and sent to falcon-mcp search_ngsiem tool.',
+    operations: source.capabilities.operations.map(op => ({
+      operation_id: op.operation_id,
+      description: op.description,
+      output_entity_types: op.output_entity_types,
+      estimated_latency_ms: op.estimated_latency_ms,
+    })),
+    third_party_sources_searchable: [
+      { name: 'Palo Alto Networks', log_types: ['firewall', 'url_filtering', 'threat'] },
+      { name: 'Fortinet FortiGate', log_types: ['firewall', 'vpn', 'ips'] },
+      { name: 'Zscaler', log_types: ['proxy', 'dlp', 'firewall'] },
+      { name: 'Infoblox / Umbrella', log_types: ['dns'] },
+      { name: 'AWS CloudTrail', log_types: ['cloud_audit', 'management_events', 'data_events'] },
+      { name: 'Azure Activity Log', log_types: ['cloud_audit', 'resource_management'] },
+      { name: 'GCP Audit Logs', log_types: ['cloud_audit', 'admin_activity'] },
+      { name: 'Okta System Log', log_types: ['identity', 'authentication', 'mfa'] },
+      { name: 'Microsoft Entra ID', log_types: ['identity', 'sign_in', 'audit'] },
+      { name: 'VPC Flow Logs', log_types: ['network_flow'] },
+      { name: 'Custom Applications', log_types: ['application', 'access'] },
+    ],
+    required_falcon_modules: ['ngsiem'],
+    required_api_scopes: ['NGSIEM:read', 'NGSIEM:write'],
+    query_language: 'CQL (CrowdStrike Query Language)',
+    query_language_docs: 'https://library.humio.com/data-analysis/syntax.html',
   });
 });
 
