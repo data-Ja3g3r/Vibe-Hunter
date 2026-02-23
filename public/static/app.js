@@ -9,6 +9,7 @@ let frameworkData = null;
 let matrixData = null;
 let selectedFrameworkLayers = { mitre_attack: true, cyber_kill_chain: true, mitre_d3fend: true, mitre_atlas: false, capec: false, nist_csf: true };
 let activeSubTab = 'killchain-viz';
+let atlasMatrixData = null;
 
 // ─── Initialize ──────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
@@ -43,6 +44,9 @@ function renderApp() {
         </button>
         <button onclick="switchTab('matrix')" id="tab-matrix" class="pb-3 px-1 text-sm font-medium text-slate-400 hover:text-white whitespace-nowrap">
           <i class="fas fa-th mr-2"></i>ATT&CK Matrix
+        </button>
+        <button onclick="switchTab('atlas')" id="tab-atlas" class="pb-3 px-1 text-sm font-medium text-slate-400 hover:text-white whitespace-nowrap">
+          <i class="fas fa-brain mr-2"></i>ATLAS Matrix
         </button>
         <button onclick="switchTab('explorer')" id="tab-explorer" class="pb-3 px-1 text-sm font-medium text-slate-400 hover:text-white whitespace-nowrap">
           <i class="fas fa-search mr-2"></i>Technique Explorer
@@ -80,6 +84,7 @@ function renderTabContent() {
     case 'hunt': el.innerHTML = renderHuntTab(); break;
     case 'killchain': el.innerHTML = renderKillChainTab(); initKillChain(); break;
     case 'matrix': el.innerHTML = renderMatrixTab(); loadMatrix(); break;
+    case 'atlas': el.innerHTML = renderAtlasTab(); loadAtlasMatrix(); break;
     case 'explorer': el.innerHTML = renderExplorerTab(); break;
     case 'sources': el.innerHTML = renderSourcesTab(); loadSources(); break;
     case 'tools': el.innerHTML = renderToolsTab(); break;
@@ -1050,6 +1055,443 @@ async function searchTechniques() {
 
 
 // ─── Sources Tab ─────────────────────────────────────────────
+
+// ═══════════════════════════════════════════════════════════════
+// ATLAS MATRIX TAB - AI/ML Threat Landscape
+// ═══════════════════════════════════════════════════════════════
+
+function renderAtlasTab() {
+  return `
+    <div id="atlas-container">
+      <div class="card mb-4">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 class="text-lg font-semibold"><i class="fas fa-brain text-purple-400 mr-2"></i>MITRE ATLAS Matrix</h3>
+            <p class="text-xs text-slate-400 mt-1">Adversarial Threat Landscape for AI Systems &bull; OpenClaw Investigation Data</p>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="switchAtlasView('matrix')" id="atlas-view-matrix" class="atlas-view-btn atlas-view-active text-xs py-1.5 px-3 rounded-lg transition">Matrix</button>
+            <button onclick="switchAtlasView('cases')" id="atlas-view-cases" class="atlas-view-btn text-xs py-1.5 px-3 rounded-lg transition">Case Studies</button>
+            <button onclick="switchAtlasView('investigate')" id="atlas-view-investigate" class="atlas-view-btn text-xs py-1.5 px-3 rounded-lg transition">Investigate</button>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 text-xs text-slate-400">
+          <span>Severity:</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:#ef4444"></span>Critical (85+)</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:#f97316"></span>High (70+)</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:#eab308"></span>Medium (50+)</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:#22c55e"></span>Low</span>
+          <span class="ml-3 text-purple-400">Source: MITRE ATLAS + OpenClaw Investigation PR-26-00176-1</span>
+        </div>
+      </div>
+      <div id="atlas-content">
+        <div class="flex items-center justify-center h-32"><i class="fas fa-spinner fa-spin text-purple-400 mr-2"></i>Loading ATLAS matrix...</div>
+      </div>
+    </div>
+  `;
+}
+
+let currentAtlasView = 'matrix';
+
+function switchAtlasView(view) {
+  currentAtlasView = view;
+  document.querySelectorAll('.atlas-view-btn').forEach(b => b.classList.remove('atlas-view-active'));
+  const btn = document.getElementById('atlas-view-' + view);
+  if (btn) btn.classList.add('atlas-view-active');
+  
+  if (view === 'matrix' && atlasMatrixData) renderAtlasMatrixView(atlasMatrixData);
+  else if (view === 'cases') loadAtlasCaseStudies();
+  else if (view === 'investigate') renderAtlasInvestigateView();
+}
+
+async function loadAtlasMatrix() {
+  try {
+    const res = await axios.get(API + '/api/atlas/matrix');
+    atlasMatrixData = res.data;
+    renderAtlasMatrixView(res.data);
+  } catch (e) {
+    document.getElementById('atlas-content').innerHTML = `<div class="card bg-red-900/20 p-4"><p class="text-red-400">${e.response?.data?.error || e.message}</p></div>`;
+  }
+}
+
+function renderAtlasMatrixView(data) {
+  let html = `
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+      <div class="bg-slate-800/60 rounded-lg p-3 text-center border border-purple-800/30">
+        <div class="text-2xl font-bold text-purple-400">${data.total_tactics}</div>
+        <div class="text-xs text-slate-400">Tactics</div>
+      </div>
+      <div class="bg-slate-800/60 rounded-lg p-3 text-center border border-purple-800/30">
+        <div class="text-2xl font-bold text-fuchsia-400">${data.total_techniques}</div>
+        <div class="text-xs text-slate-400">Techniques</div>
+      </div>
+      <div class="bg-slate-800/60 rounded-lg p-3 text-center border border-green-800/30">
+        <div class="text-2xl font-bold text-green-400">${data.total_mitigations}</div>
+        <div class="text-xs text-slate-400">Mitigations</div>
+      </div>
+      <div class="bg-slate-800/60 rounded-lg p-3 text-center border border-orange-800/30">
+        <div class="text-2xl font-bold text-orange-400">${data.total_case_studies}</div>
+        <div class="text-xs text-slate-400">Case Studies</div>
+      </div>
+    </div>
+  `;
+
+  // Matrix grid
+  html += `<div class="atlas-matrix-grid">`;
+  data.matrix.forEach(row => {
+    const tactic = row.tactic;
+    html += `
+      <div class="atlas-tactic-column">
+        <div class="atlas-tactic-header" style="border-left: 3px solid ${tactic.color || '#9b59b6'}">
+          <div class="text-xs font-bold text-white leading-tight">${tactic.name}</div>
+          <div class="text-xs text-slate-500 mt-0.5">${tactic.id}</div>
+          <div class="text-xs font-semibold mt-1" style="color: ${tactic.color || '#9b59b6'}">${row.technique_count} technique${row.technique_count !== 1 ? 's' : ''}</div>
+        </div>
+        <div class="atlas-technique-list">
+          ${row.techniques.map(tech => {
+            const sev = tech.severity_base;
+            const bg = sev >= 85 ? '#ef4444' : sev >= 70 ? '#f97316' : sev >= 50 ? '#eab308' : '#22c55e';
+            const opacity = 0.15 + (sev / 100) * 0.6;
+            const isOpenClaw = parseInt(tech.id.replace('AML.T00','')) >= 55;
+            return `
+              <div class="atlas-tech-cell" style="background: ${bg}; opacity: ${opacity}"
+                   onclick="showAtlasTechniqueModal('${tech.id}')"
+                   title="${tech.id}: ${tech.name} (Severity: ${sev})">
+                <div class="flex items-center gap-1">
+                  <span class="text-xs font-mono text-white/90 leading-tight">${tech.id}</span>
+                  ${isOpenClaw ? '<span class="atlas-openclaw-badge">OC</span>' : ''}
+                </div>
+                <div class="text-xs text-white/70 leading-tight truncate">${tech.name}</div>
+                <div class="flex gap-0.5 mt-0.5">
+                  ${tech.mitigations.length > 0 ? `<span class="w-1.5 h-1.5 rounded-full bg-green-400" title="${tech.mitigations.length} mitigations"></span>` : '<span class="w-1.5 h-1.5 rounded-full bg-red-400" title="No mitigations"></span>'}
+                  ${tech.case_studies.length > 0 ? `<span class="w-1.5 h-1.5 rounded-full bg-orange-400" title="${tech.case_studies.length} case studies"></span>` : ''}
+                  ${tech.attack_mapping_names.length > 0 ? `<span class="w-1.5 h-1.5 rounded-full bg-cyan-400" title="ATT&CK mapped"></span>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  });
+  html += `</div>`;
+
+  // Legend
+  html += `
+    <div class="card mt-4">
+      <div class="flex items-center justify-between text-xs text-slate-400 flex-wrap gap-2">
+        <span>${data.total_tactics} Tactics &bull; ${data.total_techniques} Techniques</span>
+        <div class="flex items-center gap-3">
+          <span class="flex items-center gap-1"><span class="atlas-openclaw-badge">OC</span> OpenClaw Investigation</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-green-400"></span> Has mitigations</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-orange-400"></span> Case study</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-cyan-400"></span> ATT&CK mapped</span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('atlas-content').innerHTML = html;
+}
+
+async function showAtlasTechniqueModal(techId) {
+  try {
+    const res = await axios.get(API + '/api/atlas/technique/' + techId);
+    const d = res.data;
+    const tech = d.technique;
+    const sev = tech.severity_base;
+    const sevColor = sev >= 85 ? '#ef4444' : sev >= 70 ? '#f97316' : sev >= 50 ? '#eab308' : '#22c55e';
+    const sevLabel = sev >= 85 ? 'critical' : sev >= 70 ? 'high' : sev >= 50 ? 'medium' : 'low';
+
+    const modal = document.createElement('div');
+    modal.className = 'fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+
+    modal.innerHTML = `
+      <div class="card max-w-3xl w-full max-h-[85vh] overflow-y-auto" style="box-shadow: 0 0 40px rgba(155, 89, 182, 0.2);">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h3 class="text-lg font-semibold text-purple-400"><span class="font-mono">${tech.id}</span> - ${tech.name}</h3>
+            <div class="flex items-center gap-2 mt-1">
+              <span class="badge badge-api text-xs">${tech.tactic}</span>
+              <span class="badge badge-${sevLabel} text-xs">${sev} severity</span>
+            </div>
+          </div>
+          <button onclick="this.closest('.fixed').remove()" class="text-slate-400 hover:text-white text-xl"><i class="fas fa-times"></i></button>
+        </div>
+        <p class="text-sm text-slate-300 mb-4">${tech.description}</p>
+
+        <!-- ATT&CK Mappings -->
+        ${d.attack_mappings.length > 0 ? `
+          <div class="mb-4">
+            <h5 class="text-xs font-semibold text-cyan-400 mb-2"><i class="fas fa-crosshairs mr-1"></i>ATT&CK Technique Mappings</h5>
+            <div class="flex flex-wrap gap-2">
+              ${d.attack_mappings.map(m => `
+                <span class="kc-tech-pill cursor-pointer" onclick="this.closest('.fixed').remove(); switchTab('explorer'); setTimeout(() => { document.getElementById('explorer-search').value='${m.id}'; searchTechniques(); }, 200);">${m.id}: ${m.name}</span>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- Mitigations -->
+        <div class="mb-4">
+          <h5 class="text-xs font-semibold text-green-400 mb-2"><i class="fas fa-shield-halved mr-1"></i>Mitigations (${d.mitigations.length})</h5>
+          ${d.mitigations.length > 0 ? `
+            <div class="space-y-1">
+              ${d.mitigations.map(m => `
+                <div class="bg-green-900/10 border border-green-800/30 rounded-lg p-2">
+                  <div class="flex items-center gap-2">
+                    <span class="kc-d3fend-pill">${m.id}</span>
+                    <span class="text-xs text-white font-medium">${m.name}</span>
+                    <span class="badge badge-${m.effectiveness === 'high' ? 'healthy' : m.effectiveness === 'medium' ? 'degraded' : m.effectiveness === 'under_investigation' ? 'mcp' : 'unhealthy'} text-xs ml-auto">${m.effectiveness}</span>
+                  </div>
+                  <p class="text-xs text-slate-400 mt-1 ml-1">${m.description}</p>
+                </div>
+              `).join('')}
+            </div>
+          ` : '<div class="text-xs text-red-400"><i class="fas fa-exclamation-triangle mr-1"></i>Mitigation under investigation</div>'}
+        </div>
+
+        <!-- Case Studies -->
+        ${d.case_studies.length > 0 ? `
+          <div class="mb-4">
+            <h5 class="text-xs font-semibold text-orange-400 mb-2"><i class="fas fa-file-lines mr-1"></i>Related Case Studies</h5>
+            <div class="space-y-2">
+              ${d.case_studies.map(cs => `
+                <div class="bg-orange-900/10 border border-orange-800/30 rounded-lg p-3">
+                  <div class="flex items-center gap-2 mb-1">
+                    <span class="badge badge-api text-xs">${cs.id}</span>
+                    <span class="text-xs text-slate-500">${cs.date}</span>
+                    ${cs.cves.length > 0 ? cs.cves.map(cve => `<span class="badge badge-critical text-xs">${cve}</span>`).join('') : ''}
+                  </div>
+                  <div class="text-sm text-white font-medium mb-1">${cs.name}</div>
+                  <p class="text-xs text-slate-400">${cs.summary}</p>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+    document.body.appendChild(modal);
+  } catch (e) {
+    console.error('Failed to load ATLAS technique', e);
+  }
+}
+
+async function loadAtlasCaseStudies() {
+  const el = document.getElementById('atlas-content');
+  el.innerHTML = '<div class="flex items-center justify-center h-32"><i class="fas fa-spinner fa-spin text-orange-400 mr-2"></i>Loading case studies...</div>';
+
+  try {
+    const res = await axios.get(API + '/api/atlas/case-studies');
+    const cases = res.data.case_studies;
+
+    let html = `<div class="space-y-4">`;
+    cases.forEach(cs => {
+      html += `
+        <div class="card atlas-case-card">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2">
+              <span class="badge badge-api">${cs.id}</span>
+              <span class="text-xs text-slate-500">${cs.date}</span>
+              ${cs.cves.length > 0 ? cs.cves.map(cve => `<span class="badge badge-critical">${cve}</span>`).join('') : ''}
+            </div>
+            <span class="badge badge-high text-xs">${cs.techniques_used.length} techniques</span>
+          </div>
+          <h4 class="text-base font-semibold text-white mb-2">${cs.name}</h4>
+          <p class="text-sm text-slate-300 mb-3">${cs.summary}</p>
+          
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div>
+              <h5 class="text-xs font-semibold text-purple-400 mb-2"><i class="fas fa-route mr-1"></i>Attack Flow</h5>
+              <div class="space-y-1">
+                ${cs.attack_flow.map((step, i) => `
+                  <div class="flex items-start gap-2 text-xs">
+                    <span class="atlas-flow-num">${i + 1}</span>
+                    <span class="text-slate-300">${step}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+            <div>
+              <h5 class="text-xs font-semibold text-cyan-400 mb-2"><i class="fas fa-puzzle-piece mr-1"></i>Techniques Used</h5>
+              <div class="flex flex-wrap gap-1 mb-3">
+                ${cs.techniques_used.map(tid => `<span class="kc-atlas-pill cursor-pointer" onclick="showAtlasTechniqueModal('${tid}')">${tid}</span>`).join('')}
+              </div>
+              <h5 class="text-xs font-semibold text-red-400 mb-1"><i class="fas fa-bolt mr-1"></i>Impact</h5>
+              <p class="text-xs text-red-300">${cs.impact}</p>
+              <h5 class="text-xs font-semibold text-green-400 mt-2 mb-1"><i class="fas fa-shield-halved mr-1"></i>Key Mitigations</h5>
+              <div class="flex flex-wrap gap-1">
+                ${cs.mitigations.map(m => `<span class="kc-d3fend-pill">${m}</span>`).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    });
+    html += `</div>`;
+    el.innerHTML = html;
+  } catch (e) {
+    el.innerHTML = `<div class="card bg-red-900/20 p-4"><p class="text-red-400">${e.response?.data?.error || e.message}</p></div>`;
+  }
+}
+
+function renderAtlasInvestigateView() {
+  document.getElementById('atlas-content').innerHTML = `
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-1">
+        <div class="card glow-purple">
+          <h3 class="text-base font-semibold text-purple-400 mb-3"><i class="fas fa-brain mr-2"></i>ATLAS Investigation</h3>
+          <textarea id="atlas-query" rows="3" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-3 text-sm text-white resize-none" placeholder="Ask about AI/ML threats...&#10;&#10;Examples:&#10;- How can an attacker use prompt injection?&#10;- What is the OpenClaw attack chain?&#10;- CVE-2026-25253 analysis"></textarea>
+          <button onclick="runAtlasInvestigation()" class="w-full mt-3 bg-purple-600 hover:bg-purple-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">
+            <i class="fas fa-search mr-1"></i> Investigate
+          </button>
+        </div>
+        <div class="card mt-3">
+          <h4 class="text-xs font-semibold text-slate-300 mb-2">Quick Queries</h4>
+          <div class="space-y-1.5">
+            ${[
+              'How can prompt injection compromise an AI agent?',
+              'What is the OpenClaw attack chain?',
+              'CVE-2026-25253 analysis',
+              'How to defend against AI supply chain attacks?',
+              'What are the risks of AI agent tool abuse?',
+              'How does context poisoning enable persistent C2?',
+            ].map(q => `
+              <button onclick="document.getElementById('atlas-query').value='${q}'; runAtlasInvestigation();" class="block w-full text-left text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg p-2 text-slate-300 transition truncate">${q}</button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+      <div class="lg:col-span-2">
+        <div id="atlas-results" class="card min-h-[400px]">
+          <div class="flex items-center justify-center h-64 text-slate-500">
+            <div class="text-center">
+              <i class="fas fa-brain text-4xl mb-3 text-slate-600"></i>
+              <p>Ask a question about AI/ML security threats</p>
+              <p class="text-xs mt-2 max-w-lg mx-auto">Queries are matched against ATLAS techniques, OpenClaw case studies, and mitigations</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function runAtlasInvestigation() {
+  const query = document.getElementById('atlas-query').value.trim();
+  if (!query) return;
+  const el = document.getElementById('atlas-results');
+  el.innerHTML = '<div class="flex items-center justify-center h-64"><i class="fas fa-spinner fa-spin text-3xl text-purple-400 mb-3"></i><p class="text-slate-400 ml-3">Investigating ATLAS threat landscape...</p></div>';
+
+  try {
+    const res = await axios.post(API + '/api/atlas/investigate', { query });
+    const d = res.data;
+    const sev = d.severity_assessment;
+
+    let html = `
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-semibold text-purple-400"><i class="fas fa-brain mr-2"></i>Investigation Results</h3>
+        <span class="badge badge-${sev.level}">${sev.level.toUpperCase()} &bull; ${sev.score}/100</span>
+      </div>
+      <div class="bg-purple-900/10 border border-purple-800/30 rounded-lg p-3 mb-4">
+        <p class="text-sm text-slate-200">${d.summary}</p>
+      </div>
+    `;
+
+    // Severity factors
+    if (sev.factors.length > 0) {
+      html += `<div class="flex flex-wrap gap-1 mb-4">${sev.factors.map(f => `<span class="badge badge-api text-xs">${f}</span>`).join('')}</div>`;
+    }
+
+    // Attack chain phases
+    if (d.attack_chain.length > 0) {
+      html += `
+        <div class="mb-4">
+          <h4 class="text-xs font-semibold text-fuchsia-400 mb-2"><i class="fas fa-route mr-1"></i>Attack Chain (${d.attack_chain.length} phases)</h4>
+          <div class="atlas-chain-flow">
+            ${d.attack_chain.map((phase, i) => `
+              <span class="atlas-chain-phase">${phase}</span>
+              ${i < d.attack_chain.length - 1 ? '<i class="fas fa-chevron-right text-slate-600 text-xs"></i>' : ''}
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // Matched techniques
+    if (d.matched_techniques.length > 0) {
+      html += `
+        <div class="mb-4">
+          <h4 class="text-xs font-semibold text-purple-400 mb-2"><i class="fas fa-crosshairs mr-1"></i>Matched Techniques (${d.matched_techniques.length})</h4>
+          <div class="space-y-1">
+            ${d.matched_techniques.map(t => {
+              const sevColor = t.severity_base >= 85 ? 'critical' : t.severity_base >= 70 ? 'high' : t.severity_base >= 50 ? 'medium' : 'low';
+              return `
+                <div class="flex items-center gap-2 bg-slate-800/60 rounded-lg p-2 cursor-pointer hover:bg-slate-800 transition" onclick="showAtlasTechniqueModal('${t.id}')">
+                  <span class="kc-atlas-pill">${t.id}</span>
+                  <span class="text-xs text-white font-medium flex-1">${t.name}</span>
+                  <span class="text-xs text-slate-500">${t.tactic}</span>
+                  <span class="badge badge-${sevColor} text-xs">${t.severity_base}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // Mitigations
+    if (d.mitigations.length > 0) {
+      html += `
+        <div class="mb-4">
+          <h4 class="text-xs font-semibold text-green-400 mb-2"><i class="fas fa-shield-halved mr-1"></i>Recommended Mitigations (${d.mitigations.length})</h4>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
+            ${d.mitigations.map(m => `
+              <div class="bg-green-900/10 border border-green-800/30 rounded-lg p-2">
+                <div class="flex items-center gap-2">
+                  <span class="kc-d3fend-pill">${m.id}</span>
+                  <span class="text-xs text-white font-medium">${m.name}</span>
+                  <span class="badge badge-${m.effectiveness === 'high' ? 'healthy' : 'degraded'} text-xs ml-auto">${m.effectiveness}</span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">${m.description}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // Case studies
+    if (d.matched_case_studies.length > 0) {
+      html += `
+        <div>
+          <h4 class="text-xs font-semibold text-orange-400 mb-2"><i class="fas fa-file-lines mr-1"></i>Related Case Studies (${d.matched_case_studies.length})</h4>
+          <div class="space-y-2">
+            ${d.matched_case_studies.map(cs => `
+              <div class="bg-orange-900/10 border border-orange-800/30 rounded-lg p-3">
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="badge badge-api text-xs">${cs.id}</span>
+                  <span class="text-xs text-slate-500">${cs.date}</span>
+                  ${cs.cves.map(c => `<span class="badge badge-critical text-xs">${c}</span>`).join('')}
+                </div>
+                <div class="text-sm text-white font-medium">${cs.name}</div>
+                <p class="text-xs text-slate-400 mt-1">${cs.summary}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    el.innerHTML = html;
+  } catch (e) {
+    el.innerHTML = `<div class="bg-red-900/20 border border-red-800 rounded-lg p-4"><h4 class="text-red-400 font-semibold"><i class="fas fa-exclamation-triangle mr-2"></i>Error</h4><p class="text-sm text-red-300 mt-2">${e.response?.data?.error || e.message}</p></div>`;
+  }
+}
+
+// ─── Sources Tab (continued) ─────────────────────────────────
 function renderSourcesTab() {
   return `<div id="sources-content"><div class="flex items-center justify-center h-32"><i class="fas fa-spinner fa-spin text-cyan-400 mr-2"></i>Loading sources...</div></div>`;
 }

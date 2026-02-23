@@ -23,7 +23,7 @@ import { RiskEngine } from './engines/risk-engine';
 import { ExplanationEngine } from './engines/explanation-engine';
 import { AuditLogger } from './audit/audit-logger';
 import { KillChainEngine } from './frameworks/killchain-engine';
-import { FrameworkRegistry, FRAMEWORK_METADATA, ATTACK_TACTICS, ATTACK_TECHNIQUES, KILL_CHAIN_PHASES, NIST_FUNCTIONS, D3FEND_TACTICS, ATLAS_TACTICS } from './frameworks/framework-registry';
+import { FrameworkRegistry, FRAMEWORK_METADATA, ATTACK_TACTICS, ATTACK_TECHNIQUES, KILL_CHAIN_PHASES, NIST_FUNCTIONS, D3FEND_TACTICS, ATLAS_TACTICS, ATLAS_TECHNIQUES, ATLAS_CASE_STUDIES, ATLAS_MITIGATIONS } from './frameworks/framework-registry';
 
 // Connectors
 import { FalconConnector } from './connectors/falcon-connector';
@@ -799,6 +799,68 @@ app.get('/api/frameworks/matrix', (c) => {
     total_tactics: matrix.length,
     total_techniques: matrix.reduce((s, m) => s + m.technique_count, 0),
     matrix,
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// ATLAS Matrix & Investigation APIs
+// ═══════════════════════════════════════════════════════════════
+
+// Full ATLAS matrix (tactics → techniques → mitigations → case studies)
+app.get('/api/atlas/matrix', (c) => {
+  const matrix = frameworkRegistry.getAtlasMatrix();
+  return c.json({
+    success: true,
+    total_tactics: matrix.length,
+    total_techniques: ATLAS_TECHNIQUES.length,
+    total_mitigations: ATLAS_MITIGATIONS.length,
+    total_case_studies: ATLAS_CASE_STUDIES.length,
+    matrix,
+  });
+});
+
+// ATLAS investigation: answer questions about AI/ML threats
+app.post('/api/atlas/investigate', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { query } = body;
+    if (!query || typeof query !== 'string') {
+      return c.json({ error: 'Missing required field: query (string)' }, 400);
+    }
+    const result = frameworkRegistry.investigateAtlas(query);
+    return c.json({ success: true, ...result });
+  } catch (err) {
+    return c.json({ error: `ATLAS investigation failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
+});
+
+// ATLAS case studies
+app.get('/api/atlas/case-studies', (c) => {
+  const techniqueId = c.req.query('technique_id');
+  const caseStudies = frameworkRegistry.getAtlasCaseStudies(techniqueId || undefined);
+  return c.json({ success: true, case_studies: caseStudies });
+});
+
+// ATLAS technique detail
+app.get('/api/atlas/technique/:id', (c) => {
+  const id = c.req.param('id');
+  const technique = frameworkRegistry.getAtlasTechnique(id);
+  if (!technique) return c.json({ error: `ATLAS technique ${id} not found` }, 404);
+
+  const mitigations = frameworkRegistry.getAtlasMitigations(id);
+  const caseStudies = frameworkRegistry.getAtlasCaseStudies(id);
+  const attackMappings = technique.attack_mappings.map(aid => {
+    const at = frameworkRegistry.getTechnique(aid);
+    return at ? { id: at.id, name: at.name, severity: at.severity_base } : { id: aid, name: aid, severity: 0 };
+  });
+
+  return c.json({
+    success: true,
+    technique,
+    mitigations,
+    case_studies: caseStudies,
+    attack_mappings: attackMappings,
+    tactic: ATLAS_TACTICS.find(t => t.name === technique.tactic) || null,
   });
 });
 

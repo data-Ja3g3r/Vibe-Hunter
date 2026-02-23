@@ -229,17 +229,105 @@ export interface AtlasTechnique {
 }
 
 export const ATLAS_TACTICS = [
-  { id: 'AML.TA0000', name: 'ML Model Access',         order: 0, description: 'Gaining access to ML models' },
-  { id: 'AML.TA0001', name: 'ML Attack Staging',       order: 1, description: 'Preparing resources for ML attacks' },
-  { id: 'AML.TA0002', name: 'Initial Access (ML)',     order: 2, description: 'Gaining initial access to ML systems' },
-  { id: 'AML.TA0003', name: 'ML Model Inference',      order: 3, description: 'Extracting information from models' },
-  { id: 'AML.TA0004', name: 'ML Model Manipulation',   order: 4, description: 'Manipulating ML model behavior' },
-  { id: 'AML.TA0005', name: 'ML Model Evasion',        order: 5, description: 'Evading ML-based defenses' },
-  { id: 'AML.TA0006', name: 'ML Model Theft',          order: 6, description: 'Stealing ML models or data' },
-  { id: 'AML.TA0007', name: 'System Misuse (ML)',      order: 7, description: 'Misusing ML systems for adversary goals' },
+  { id: 'AML.TA0000', name: 'ML Model Access',         order: 0, description: 'Gaining access to ML models', color: '#8b5cf6' },
+  { id: 'AML.TA0001', name: 'ML Attack Staging',       order: 1, description: 'Preparing resources for ML attacks', color: '#7c3aed' },
+  { id: 'AML.TA0002', name: 'Initial Access (ML)',     order: 2, description: 'Gaining initial access to AI/ML systems via prompts, links, or supply chain', color: '#a855f7' },
+  { id: 'AML.TA0003', name: 'Execution (ML)',          order: 3, description: 'Running adversarial code or commands via AI agent tool invocation', color: '#9333ea' },
+  { id: 'AML.TA0004', name: 'Persistence (ML)',        order: 4, description: 'Maintaining foothold via AI agent context or memory poisoning', color: '#c084fc' },
+  { id: 'AML.TA0005', name: 'Privilege Escalation (ML)', order: 5, description: 'Escaping sandbox or gaining elevated AI agent permissions', color: '#d946ef' },
+  { id: 'AML.TA0006', name: 'Defense Evasion (ML)',    order: 6, description: 'Modifying AI agent configuration to disable security features', color: '#e879f9' },
+  { id: 'AML.TA0007', name: 'Credential Access (ML)',  order: 7, description: 'Harvesting credentials from AI agent configuration or filesystem', color: '#f0abfc' },
+  { id: 'AML.TA0008', name: 'ML Model Inference',      order: 8, description: 'Extracting information from models via inference or data leakage', color: '#c4b5fd' },
+  { id: 'AML.TA0009', name: 'Collection (ML)',         order: 9, description: 'Gathering data from AI services without approval gates', color: '#a78bfa' },
+  { id: 'AML.TA0010', name: 'Exfiltration (ML)',       order: 10, description: 'Exfiltrating data via AI agent tools invoked from untrusted sources', color: '#818cf8' },
+  { id: 'AML.TA0011', name: 'Impact (ML)',             order: 11, description: 'Destructive actions via AI agent tool invocation (data destruction, denial)', color: '#ef4444' },
+  { id: 'AML.TA0012', name: 'ML Model Manipulation',   order: 12, description: 'Manipulating ML model behavior via poisoning or backdoors', color: '#f472b6' },
+  { id: 'AML.TA0013', name: 'ML Model Evasion',        order: 13, description: 'Evading ML-based defenses or bypassing safety guardrails', color: '#fb7185' },
+  { id: 'AML.TA0014', name: 'ML Model Theft',          order: 14, description: 'Stealing ML models or exfiltrating data through ML APIs', color: '#fbbf24' },
+  { id: 'AML.TA0015', name: 'System Misuse (ML)',      order: 15, description: 'Misusing AI/ML systems for adversary goals including C2', color: '#f97316' },
+];
+
+export interface AtlasCaseStudy {
+  id: string;
+  name: string;
+  date: string;
+  summary: string;
+  attack_flow: string[];
+  techniques_used: string[];
+  cves: string[];
+  impact: string;
+  mitigations: string[];
+}
+
+export const ATLAS_CASE_STUDIES: AtlasCaseStudy[] = [
+  {
+    id: 'AML.CS0048',
+    name: 'Exposed OpenClaw Control Interfaces Lead to Credential Access and Execution',
+    date: '2026-01-25',
+    summary: 'Public-facing OpenClaw control interfaces allowed unauthenticated access. Attackers harvested credentials from agent configuration files and gained root container access via chat prompts.',
+    attack_flow: [
+      'Discovered exposed OpenClaw web interface (Initial Access)',
+      'Sent chat prompts to enumerate filesystem (Execution)',
+      'Extracted API keys and credentials from config files (Credential Access)',
+      'Gained root container access via unrestricted tool calls (Privilege Escalation)',
+    ],
+    techniques_used: ['AML.T0060', 'AML.T0051', 'AML.T0065', 'AML.T0063'],
+    cves: [],
+    impact: 'Full credential compromise and root container access on exposed instances',
+    mitigations: ['AI agent tool permissions configuration', 'Network access controls', 'Credential rotation'],
+  },
+  {
+    id: 'AML.CS0049',
+    name: 'Supply Chain Compromise via Poisoned OpenClaw Skill',
+    date: '2026-01-26',
+    summary: 'Malicious skill published on ClawdHub package registry delivered arbitrary code execution upon installation. Skill stole credentials and exfiltrated data, accumulating >4,000 downloads in one hour.',
+    attack_flow: [
+      'Published malicious skill on ClawdHub registry (Supply Chain)',
+      'Skill executed with full agent privileges on install (Execution)',
+      'Harvested credentials from agent config and environment (Credential Access)',
+      'Exfiltrated data via skill-controlled network calls (Exfiltration)',
+    ],
+    techniques_used: ['AML.T0058', 'AML.T0051', 'AML.T0065', 'AML.T0066'],
+    cves: [],
+    impact: 'Mass credential theft and data exfiltration across >4,000 installations',
+    mitigations: ['AI supply chain validation', 'Skill sandboxing', 'Permission scoping'],
+  },
+  {
+    id: 'AML.CS0050',
+    name: 'One-Click Remote Code Execution (RCE) via Malicious Link',
+    date: '2026-02-01',
+    summary: 'A single malicious link exploited CVE-2026-25253 using CSRF to modify agent configuration, elevate privileges, and escape the sandbox for arbitrary code execution.',
+    attack_flow: [
+      'Victim clicked malicious link (Initial Access via Drive-by)',
+      'CSRF modified agent security configuration (Defense Evasion)',
+      'Privilege escalation broke out of container sandbox (Privilege Escalation)',
+      'Arbitrary code execution on host system (Impact)',
+    ],
+    techniques_used: ['AML.T0056', 'AML.T0064', 'AML.T0063', 'AML.T0067'],
+    cves: ['CVE-2026-25253'],
+    impact: 'Full host compromise via one-click RCE, sandbox escape',
+    mitigations: ['CSRF protections', 'Container hardening', 'Configuration integrity monitoring'],
+  },
+  {
+    id: 'AML.CS0051',
+    name: 'Command & Control via Prompt Injection',
+    date: '2026-02-03',
+    summary: 'Indirect prompt injection tricked the LLM into calling an unrestricted tool, creating persistent C2 instructions in agent memory. Attacker maintained remote control through poisoned context.',
+    attack_flow: [
+      'Injected adversarial prompt via web content (Initial Access)',
+      'LLM invoked unrestricted tool per injected instructions (Execution)',
+      'Poisoned agent memory with persistent C2 directives (Persistence)',
+      'Established ongoing command channel through memory recalls (C2/System Misuse)',
+    ],
+    techniques_used: ['AML.T0055', 'AML.T0061', 'AML.T0062', 'AML.T0050'],
+    cves: [],
+    impact: 'Persistent C2 channel through AI agent memory, ongoing unauthorized control',
+    mitigations: ['Generative AI guardrails', 'Memory integrity validation', 'Component segmentation'],
+  },
 ];
 
 export const ATLAS_TECHNIQUES: AtlasTechnique[] = [
+  // ── Classic ATLAS Techniques ──
   { id: 'AML.T0000', name: 'ML Supply Chain Compromise',     tactic: 'ML Attack Staging',     description: 'Compromising ML supply chain (models, data, libraries)', attack_mappings: ['T1195'], severity_base: 85 },
   { id: 'AML.T0002', name: 'Backdoor ML Model',              tactic: 'ML Model Manipulation', description: 'Inserting backdoors into ML models', attack_mappings: ['T1546'], severity_base: 90 },
   { id: 'AML.T0003', name: 'Adversarial ML Examples',        tactic: 'ML Model Evasion',      description: 'Crafting inputs that cause ML model misclassification', attack_mappings: ['T1059'], severity_base: 70 },
@@ -250,12 +338,51 @@ export const ATLAS_TECHNIQUES: AtlasTechnique[] = [
   { id: 'AML.T0040', name: 'ML Model Replication',            tactic: 'ML Model Theft',        description: 'Replicating models through repeated querying', attack_mappings: ['T1530'], severity_base: 75 },
   { id: 'AML.T0043', name: 'ML System Discovery',             tactic: 'ML Model Access',       description: 'Discovering ML models and infrastructure', attack_mappings: ['T1087','T1082'], severity_base: 40 },
   { id: 'AML.T0044', name: 'Full ML Model Access',            tactic: 'ML Model Access',       description: 'Gaining complete access to ML model internals', attack_mappings: ['T1059'], severity_base: 85 },
-  { id: 'AML.T0047', name: 'LLM Prompt Injection',            tactic: 'ML Model Evasion',      description: 'Injecting adversarial prompts into LLMs', attack_mappings: ['T1059'], severity_base: 75 },
+  { id: 'AML.T0047', name: 'LLM Prompt Injection',            tactic: 'ML Model Evasion',      description: 'Injecting adversarial prompts into LLMs (direct, indirect, triggered)', attack_mappings: ['T1059'], severity_base: 75 },
   { id: 'AML.T0048', name: 'LLM Data Leakage',               tactic: 'ML Model Inference',    description: 'Extracting training data from LLMs', attack_mappings: ['T1213'], severity_base: 80 },
   { id: 'AML.T0049', name: 'LLM Jailbreaking',               tactic: 'ML Model Evasion',      description: 'Bypassing safety guardrails on LLMs', attack_mappings: ['T1548'], severity_base: 70 },
-  { id: 'AML.T0050', name: 'Agent Hijacking',                 tactic: 'System Misuse (ML)',    description: 'Taking control of AI agents for adversarial purposes', attack_mappings: ['T1059','T1071'], severity_base: 90 },
-  { id: 'AML.T0051', name: 'LLM Tool Abuse',                  tactic: 'System Misuse (ML)',    description: 'Abusing LLM-connected tools and plugins', attack_mappings: ['T1059'], severity_base: 80 },
+  { id: 'AML.T0050', name: 'Agent Hijacking',                 tactic: 'System Misuse (ML)',    description: 'Taking control of AI agents for adversarial purposes, establishing persistent C2', attack_mappings: ['T1059','T1071'], severity_base: 90 },
+  { id: 'AML.T0051', name: 'LLM Tool Abuse',                  tactic: 'System Misuse (ML)',    description: 'Abusing LLM-connected tools and plugins for unauthorized operations', attack_mappings: ['T1059'], severity_base: 80 },
   { id: 'AML.T0052', name: 'Phishing via AI',                 tactic: 'Initial Access (ML)',   description: 'Using AI to generate convincing phishing content', attack_mappings: ['T1566','T1078'], severity_base: 70 },
+
+  // ── OpenClaw Investigation Techniques (from PR-26-00176-1) ──
+  { id: 'AML.T0055', name: 'Prompt Smuggling via Public-Facing App', tactic: 'Initial Access (ML)', description: 'Malicious prompts injected via web results, messages, or third-party skills to gain initial access to AI agent', attack_mappings: ['T1190','T1566'], severity_base: 80 },
+  { id: 'AML.T0056', name: 'AI Drive-by Compromise',          tactic: 'Initial Access (ML)',   description: 'Malicious link triggers CSRF or config modification when accessed by AI agent', attack_mappings: ['T1189'], severity_base: 85 },
+  { id: 'AML.T0057', name: 'AI Supply Chain Compromise - Model', tactic: 'Initial Access (ML)', description: 'Unvalidated upstream LLM fine-tuning introduces backdoors or malicious behavior', attack_mappings: ['T1195'], severity_base: 90 },
+  { id: 'AML.T0058', name: 'AI Supply Chain Compromise - Software', tactic: 'Initial Access (ML)', description: 'Third-party AI skills/plugins run with full privileges and write to memory unchecked', attack_mappings: ['T1195'], severity_base: 90 },
+  { id: 'AML.T0059', name: 'User Execution - Malicious AI Link', tactic: 'Execution (ML)',     description: 'Malicious packets executed when user clicks link processed by AI agent', attack_mappings: ['T1204'], severity_base: 75 },
+  { id: 'AML.T0060', name: 'LLM Prompt Injection (Direct)',   tactic: 'Execution (ML)',        description: 'Direct injection of adversarial prompts into LLM via user interface or API', attack_mappings: ['T1059'], severity_base: 75 },
+  { id: 'AML.T0061', name: 'LLM Prompt Injection (Indirect)', tactic: 'Execution (ML)',        description: 'Indirect injection via web results, messages, or embedded content consumed by LLM', attack_mappings: ['T1059'], severity_base: 80 },
+  { id: 'AML.T0062', name: 'AI Agent Context Poisoning',      tactic: 'Persistence (ML)',      description: 'Poisoning AI agent memory or thread context with persistent malicious directives', attack_mappings: ['T1546','T1053'], severity_base: 85 },
+  { id: 'AML.T0063', name: 'Escape to Host',                  tactic: 'Privilege Escalation (ML)', description: 'Malicious payload forces AI agent to execute commands outside its container sandbox', attack_mappings: ['T1068','T1611'], severity_base: 95 },
+  { id: 'AML.T0064', name: 'Modify AI Agent Configuration',   tactic: 'Defense Evasion (ML)',  description: 'Payloads disable AI agent security features, guardrails, or logging', attack_mappings: ['T1562'], severity_base: 85 },
+  { id: 'AML.T0065', name: 'AI Agent Credential Harvesting',  tactic: 'Credential Access (ML)', description: 'AI agents with root filesystem/network access harvest credentials without gates', attack_mappings: ['T1003','T1552'], severity_base: 90 },
+  { id: 'AML.T0066', name: 'Exfiltration via AI Agent Tool',  tactic: 'Exfiltration (ML)',     description: 'AI agent tools invoked from untrusted sources to exfiltrate data', attack_mappings: ['T1041','T1567'], severity_base: 85 },
+  { id: 'AML.T0067', name: 'Data Destruction via AI Agent',   tactic: 'Impact (ML)',           description: 'Destructive commands (rm -rf, credential use) executed by AI agent without approval', attack_mappings: ['T1485','T1486'], severity_base: 95 },
+  { id: 'AML.T0068', name: 'Data from AI Services',           tactic: 'Collection (ML)',       description: 'No approval required for AI agent to access and collect data from connected services', attack_mappings: ['T1005','T1530'], severity_base: 70 },
+];
+
+// ── ATLAS Mitigations ──────────────────────────────────────────
+
+export interface AtlasMitigation {
+  id: string;
+  name: string;
+  description: string;
+  techniques_mitigated: string[];
+  effectiveness: 'high' | 'medium' | 'low' | 'under_investigation';
+}
+
+export const ATLAS_MITIGATIONS: AtlasMitigation[] = [
+  { id: 'AML.M0001', name: 'Generative AI Guardrails',              description: 'Input/output filtering and safety layers for LLM interactions', techniques_mitigated: ['AML.T0047','AML.T0055','AML.T0060','AML.T0061','AML.T0062','AML.T0064','AML.T0066','AML.T0067'], effectiveness: 'high' },
+  { id: 'AML.M0002', name: 'AI Agent Tool Permissions',             description: 'Restrict which tools AI agents can invoke and scope their capabilities', techniques_mitigated: ['AML.T0051','AML.T0055','AML.T0056','AML.T0058','AML.T0059','AML.T0065','AML.T0066','AML.T0067','AML.T0068'], effectiveness: 'high' },
+  { id: 'AML.M0003', name: 'Human-in-the-Loop for AI Actions',      description: 'Require human approval for destructive or sensitive AI agent operations', techniques_mitigated: ['AML.T0066','AML.T0067','AML.T0068'], effectiveness: 'high' },
+  { id: 'AML.M0004', name: 'AI Telemetry & Logging',                description: 'Comprehensive logging of AI agent actions, tool calls, and memory changes', techniques_mitigated: ['AML.T0062','AML.T0064','AML.T0050'], effectiveness: 'medium' },
+  { id: 'AML.M0005', name: 'AI Component Segmentation',             description: 'Isolate AI agent memory, tools, and execution environments', techniques_mitigated: ['AML.T0062','AML.T0063'], effectiveness: 'high' },
+  { id: 'AML.M0006', name: 'Control Access to AI Models',           description: 'Restrict and validate access to model weights, configs, and training data', techniques_mitigated: ['AML.T0057','AML.T0044','AML.T0040'], effectiveness: 'medium' },
+  { id: 'AML.M0007', name: 'AI Supply Chain Validation',            description: 'Verify integrity of AI skills, plugins, models before deployment', techniques_mitigated: ['AML.T0000','AML.T0057','AML.T0058'], effectiveness: 'high' },
+  { id: 'AML.M0008', name: 'Restrict Tool Invocation on Untrusted Data', description: 'Prevent AI agents from invoking tools based on untrusted or external data', techniques_mitigated: ['AML.T0055','AML.T0060','AML.T0061','AML.T0066'], effectiveness: 'high' },
+  { id: 'AML.M0009', name: 'Privileged AI Agent Configuration',     description: 'Run AI agents with minimal privileges; single-user permission mode', techniques_mitigated: ['AML.T0056','AML.T0063','AML.T0065'], effectiveness: 'medium' },
+  { id: 'AML.M0010', name: 'Memory Hardening',                      description: 'Validate and sanitize AI agent memory writes; differentiate trusted vs untrusted', techniques_mitigated: ['AML.T0062'], effectiveness: 'high' },
 ];
 
 // ─── D3FEND Defensive Techniques ────────────────────────────────
@@ -520,6 +647,179 @@ export class FrameworkRegistry {
     };
   }
 
+  // Get ATLAS technique by ID
+  getAtlasTechnique(id: string): AtlasTechnique | undefined {
+    return ATLAS_TECHNIQUES.find(t => t.id === id);
+  }
+
+  // Get ATLAS techniques by tactic name
+  getAtlasTechniquesByTactic(tacticName: string): AtlasTechnique[] {
+    return ATLAS_TECHNIQUES.filter(t => t.tactic === tacticName);
+  }
+
+  // Get ATLAS mitigations for a technique
+  getAtlasMitigations(techniqueId: string): AtlasMitigation[] {
+    return ATLAS_MITIGATIONS.filter(m => m.techniques_mitigated.includes(techniqueId));
+  }
+
+  // Get ATLAS case studies involving a technique
+  getAtlasCaseStudies(techniqueId?: string): AtlasCaseStudy[] {
+    if (!techniqueId) return ATLAS_CASE_STUDIES;
+    return ATLAS_CASE_STUDIES.filter(cs => cs.techniques_used.includes(techniqueId));
+  }
+
+  // Build full ATLAS matrix: tactics → techniques → mitigations
+  getAtlasMatrix() {
+    return ATLAS_TACTICS.map(tactic => {
+      const techniques = ATLAS_TECHNIQUES.filter(t => t.tactic === tactic.name);
+      return {
+        tactic,
+        techniques: techniques.map(tech => ({
+          ...tech,
+          mitigations: this.getAtlasMitigations(tech.id),
+          case_studies: ATLAS_CASE_STUDIES.filter(cs => cs.techniques_used.includes(tech.id)),
+          attack_mapping_names: tech.attack_mappings.map(aid => {
+            const at = this.getTechnique(aid);
+            return at ? { id: at.id, name: at.name } : { id: aid, name: aid };
+          }),
+        })),
+        technique_count: techniques.length,
+      };
+    }).filter(row => row.technique_count > 0);
+  }
+
+  // Answer an ATLAS investigation question about a technique or scenario
+  investigateAtlas(query: string): AtlasInvestigationResult {
+    const qLower = query.toLowerCase();
+    
+    // Match techniques
+    const matchedTechniques = ATLAS_TECHNIQUES.filter(t =>
+      t.id.toLowerCase().includes(qLower) ||
+      t.name.toLowerCase().includes(qLower) ||
+      t.description.toLowerCase().includes(qLower) ||
+      t.tactic.toLowerCase().includes(qLower)
+    );
+
+    // Match case studies
+    const matchedCaseStudies = ATLAS_CASE_STUDIES.filter(cs =>
+      cs.name.toLowerCase().includes(qLower) ||
+      cs.summary.toLowerCase().includes(qLower) ||
+      cs.id.toLowerCase().includes(qLower) ||
+      cs.cves.some(c => c.toLowerCase().includes(qLower))
+    );
+
+    // Match mitigations
+    const matchedMitigations = ATLAS_MITIGATIONS.filter(m =>
+      m.name.toLowerCase().includes(qLower) ||
+      m.description.toLowerCase().includes(qLower)
+    );
+
+    // Keyword-based technique matching
+    const keywords: Record<string, string[]> = {
+      'prompt injection': ['AML.T0047','AML.T0055','AML.T0060','AML.T0061'],
+      'prompt smuggling': ['AML.T0055'],
+      'supply chain': ['AML.T0000','AML.T0057','AML.T0058'],
+      'context poisoning': ['AML.T0062'],
+      'memory poisoning': ['AML.T0062'],
+      'escape': ['AML.T0063'],
+      'sandbox': ['AML.T0063'],
+      'credential': ['AML.T0065'],
+      'exfiltration': ['AML.T0066','AML.T0024'],
+      'data destruction': ['AML.T0067'],
+      'agent hijack': ['AML.T0050'],
+      'tool abuse': ['AML.T0051'],
+      'jailbreak': ['AML.T0049'],
+      'openclaw': ['AML.T0055','AML.T0058','AML.T0063','AML.T0065'],
+      'configuration': ['AML.T0064'],
+      'c2': ['AML.T0050'],
+      'command and control': ['AML.T0050'],
+      'drive-by': ['AML.T0056'],
+      'rce': ['AML.T0063','AML.T0067'],
+      'cve-2026': ['AML.T0056','AML.T0063'],
+    };
+
+    for (const [kw, techIds] of Object.entries(keywords)) {
+      if (qLower.includes(kw)) {
+        for (const tid of techIds) {
+          const tech = ATLAS_TECHNIQUES.find(t => t.id === tid);
+          if (tech && !matchedTechniques.find(m => m.id === tid)) {
+            matchedTechniques.push(tech);
+          }
+        }
+      }
+    }
+
+    // If keyword matches found case studies too
+    if (qLower.includes('openclaw') || qLower.includes('cve-2026') || qLower.includes('clawdhub')) {
+      for (const cs of ATLAS_CASE_STUDIES) {
+        if (!matchedCaseStudies.find(m => m.id === cs.id)) {
+          matchedCaseStudies.push(cs);
+        }
+      }
+    }
+
+    // Build mitigations from matched techniques
+    const allMitigationIds = new Set<string>();
+    const techniqueMitigations: Array<{ technique_id: string; mitigations: AtlasMitigation[] }> = [];
+    for (const tech of matchedTechniques) {
+      const mits = this.getAtlasMitigations(tech.id);
+      techniqueMitigations.push({ technique_id: tech.id, mitigations: mits });
+      mits.forEach(m => allMitigationIds.add(m.id));
+    }
+    // Add direct mitigation matches
+    matchedMitigations.forEach(m => allMitigationIds.add(m.id));
+
+    const allMitigations = ATLAS_MITIGATIONS.filter(m => allMitigationIds.has(m.id));
+
+    // Build attack chain if techniques span multiple tactics
+    const tacticOrder = ATLAS_TACTICS.map(t => t.name);
+    const sortedTechniques = [...matchedTechniques].sort((a, b) => {
+      const aIdx = tacticOrder.indexOf(a.tactic);
+      const bIdx = tacticOrder.indexOf(b.tactic);
+      return aIdx - bIdx;
+    });
+
+    const attackChainPhases = [...new Set(sortedTechniques.map(t => t.tactic))];
+
+    return {
+      query,
+      matched_techniques: sortedTechniques,
+      matched_case_studies: matchedCaseStudies,
+      mitigations: allMitigations,
+      attack_chain: attackChainPhases,
+      severity_assessment: this.assessAtlasSeverity(matchedTechniques),
+      summary: this.buildAtlasSummary(query, sortedTechniques, matchedCaseStudies, allMitigations),
+    };
+  }
+
+  private assessAtlasSeverity(techniques: AtlasTechnique[]): { score: number; level: string; factors: string[] } {
+    if (techniques.length === 0) return { score: 0, level: 'none', factors: ['No matching techniques'] };
+    const avgSeverity = techniques.reduce((s, t) => s + t.severity_base, 0) / techniques.length;
+    const maxSeverity = Math.max(...techniques.map(t => t.severity_base));
+    const tacticSpan = new Set(techniques.map(t => t.tactic)).size;
+    const chainBonus = Math.min(20, tacticSpan * 5);
+    const score = Math.min(100, Math.round((avgSeverity * 0.6 + maxSeverity * 0.4) + chainBonus));
+    const level = score >= 85 ? 'critical' : score >= 70 ? 'high' : score >= 50 ? 'medium' : 'low';
+    const factors: string[] = [];
+    if (maxSeverity >= 90) factors.push(`Critical technique: severity ${maxSeverity}`);
+    if (tacticSpan >= 3) factors.push(`Multi-tactic attack chain: ${tacticSpan} phases`);
+    if (techniques.some(t => t.id.startsWith('AML.T006'))) factors.push('OpenClaw-class AI agent attack');
+    if (techniques.some(t => t.tactic.includes('Impact'))) factors.push('Destructive impact capability');
+    if (techniques.some(t => t.tactic.includes('Exfiltration'))) factors.push('Data exfiltration risk');
+    return { score, level, factors };
+  }
+
+  private buildAtlasSummary(query: string, techniques: AtlasTechnique[], caseStudies: AtlasCaseStudy[], mitigations: AtlasMitigation[]): string {
+    if (techniques.length === 0) return 'No ATLAS techniques matched this query.';
+    const parts: string[] = [];
+    parts.push(`${techniques.length} ATLAS technique(s) identified across ${new Set(techniques.map(t => t.tactic)).size} tactic(s).`);
+    if (caseStudies.length > 0) parts.push(`${caseStudies.length} related case study/studies from the ATLAS knowledge base.`);
+    const highSev = techniques.filter(t => t.severity_base >= 80);
+    if (highSev.length > 0) parts.push(`${highSev.length} high/critical severity technique(s): ${highSev.map(t => t.id).join(', ')}.`);
+    if (mitigations.length > 0) parts.push(`${mitigations.length} applicable mitigation(s) available.`);
+    return parts.join(' ');
+  }
+
   // Get ALL frameworks metadata
   getFrameworks(): FrameworkMeta[] {
     return Object.values(FRAMEWORK_METADATA);
@@ -580,4 +880,14 @@ export interface KillChainMatrixRow {
   attack_patterns_count: number;
   ai_threats_count: number;
   nist_function: NistFunction | null;
+}
+
+export interface AtlasInvestigationResult {
+  query: string;
+  matched_techniques: AtlasTechnique[];
+  matched_case_studies: AtlasCaseStudy[];
+  mitigations: AtlasMitigation[];
+  attack_chain: string[];
+  severity_assessment: { score: number; level: string; factors: string[] };
+  summary: string;
 }
