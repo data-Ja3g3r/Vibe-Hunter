@@ -1,7 +1,7 @@
 # Enterprise Internal Hunting MCP Server
 
 ## Project Overview
-- **Name**: Enterprise Internal Hunting MCP
+- **Name**: Vibe Hunter - Enterprise Internal Hunting MCP
 - **Goal**: Multi-framework security investigation engine that orchestrates across multiple data sources, performs cross-source correlation, risk assessment, and kill chain analysis using 6 security frameworks
 - **Status**: Active Development (v2.0)
 
