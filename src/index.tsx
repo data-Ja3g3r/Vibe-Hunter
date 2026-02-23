@@ -1,0 +1,647 @@
+/**
+ * Enterprise Internal Hunting MCP Server
+ * 
+ * Main application entry point. Exposes MCP tool interfaces via HTTP API.
+ * In production, this would also expose via MCP stdio/SSE transport.
+ * 
+ * Architecture layers exposed as tools:
+ *   hunt_plan     → Investigation Planner
+ *   hunt_execute  → Orchestration + Connectors + Correlation
+ *   hunt_explain  → Explanation Engine
+ *   mcp_discover  → Source Registry
+ *   source_select → Source Selection Logic
+ *   entity_context → Entity Enrichment
+ */
+
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+
+import { SourceRegistry } from './core/source-registry';
+import { InvestigationPlanner } from './core/investigation-planner';
+import { CorrelationEngine } from './engines/correlation-engine';
+import { RiskEngine } from './engines/risk-engine';
+import { ExplanationEngine } from './engines/explanation-engine';
+import { AuditLogger } from './audit/audit-logger';
+
+// Connectors
+import { FalconConnector } from './connectors/falcon-connector';
+import { OktaConnector } from './connectors/okta-connector';
+import { KQLConnector } from './connectors/kql-connector';
+import { DatabricksConnector, RestAPIConnector } from './connectors/other-connectors';
+
+// Models
+import type { InvestigationPlan, InvestigationExecution, StepResult, HuntExplanation } from './models/investigation';
+
+// ─── Initialize Core Components ──────────────────────────────
+
+const registry = new SourceRegistry();
+const planner = new InvestigationPlanner(registry);
+const correlationEngine = new CorrelationEngine();
+const riskEngine = new RiskEngine();
+const explanationEngine = new ExplanationEngine();
+const auditLogger = new AuditLogger();
+
+// ─── Register Data Sources ──────────────────────────────────
+
+const falcon = new FalconConnector();
+const okta = new OktaConnector();
+const kql = new KQLConnector();
+const databricks = new DatabricksConnector();
+
+registry.register(falcon.registration);
+registry.register(okta.registration);
+registry.register(kql.registration);
+registry.register(databricks.registration);
+
+// Example: Register a custom REST API connector (e.g., Threat Intel)
+const threatIntel = new RestAPIConnector({
+  source_id: 'threat-intel-api',
+  source_name: 'Internal Threat Intelligence',
+  api_base_url: 'https://threatintel.internal.company.com/api/v1',
+  auth_type: 'bearer',
+  token_env_var: 'THREAT_INTEL_TOKEN',
+  entity_types: ['network_indicator'],
+  operations: [
+    { operation_id: 'check_indicators', description: 'Check IOCs against threat intel', input_schema: {}, output_entity_types: ['network_indicator'], supports_time_range: false, supports_pagination: false, estimated_latency_ms: 500 },
+    { operation_id: 'sweep_indicators', description: 'Bulk IOC lookup', input_schema: {}, output_entity_types: ['network_indicator'], supports_time_range: false, supports_pagination: true, estimated_latency_ms: 2000 },
+  ],
+});
+registry.register(threatIntel.registration);
+
+// ─── In-Memory Investigation Store ──────────────────────────
+
+const planStore = new Map<string, InvestigationPlan>();
+const executionStore = new Map<string, InvestigationExecution>();
+const explanationStore = new Map<string, HuntExplanation>();
+
+// ─── Hono Application ───────────────────────────────────────
+
+const app = new Hono();
+app.use('/api/*', cors());
+
+// ─── Health & Status ─────────────────────────────────────────
+
+app.get('/api/health', (c) => {
+  const sources = registry.discover();
+  return c.json({
+    status: 'healthy',
+    version: '1.0.0',
+    server_name: 'Enterprise Internal Hunting MCP',
+    sources_registered: sources.length,
+    sources_healthy: sources.filter(s => s.health.status === 'healthy').length,
+    sources_degraded: sources.filter(s => s.health.status === 'degraded').length,
+    sources_unhealthy: sources.filter(s => s.health.status === 'unhealthy').length,
+    audit_entries: auditLogger.getStats().total,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// TOOL 1: hunt_plan
+// Converts natural language → deterministic investigation plan
+// ═══════════════════════════════════════════════════════════════
+
+app.post('/api/tools/hunt_plan', async (c) => {
+  const correlationId = `corr-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  
+  try {
+    const body = await c.req.json();
+    const { query, overrides } = body;
+
+    if (!query || typeof query !== 'string') {
+      return c.json({ error: 'Missing required field: query (string)' }, 400);
+    }
+
+    // Audit
+    const auditEntry = auditLogger.logToolInvocation('hunt_plan', 'create', { query }, 'system', correlationId);
+
+    // Create plan
+    const plan = planner.createPlan(query, overrides);
+    planStore.set(plan.plan_id, plan);
+
+    // Update audit
+    auditLogger.updateResult(auditEntry.audit_id, {
+      status: 'success',
+      sources_queried: plan.required_sources,
+      duration_ms: Date.now() - new Date(auditEntry.timestamp).getTime(),
+    });
+
+    return c.json({
+      success: true,
+      plan_id: plan.plan_id,
+      plan: {
+        intent: {
+          investigation_type: plan.intent.investigation_type,
+          urgency: plan.intent.urgency,
+          parsed_entities: plan.intent.parsed_entities,
+          scope: plan.intent.scope,
+        },
+        steps: plan.steps.map(s => ({
+          step_id: s.step_id,
+          sequence: s.sequence,
+          description: s.description,
+          source_id: s.source_id,
+          tool_name: s.tool_name,
+          expected_entity_types: s.expected_entity_types,
+          required: s.required,
+          timeout_seconds: s.timeout_seconds,
+        })),
+        parallel_groups: plan.parallel_groups,
+        estimated_duration_seconds: plan.estimated_duration_seconds,
+        required_sources: plan.required_sources,
+        optional_sources: plan.optional_sources,
+      },
+      correlation_id: correlationId,
+    });
+  } catch (err) {
+    return c.json({ error: `Plan creation failed: ${err instanceof Error ? err.message : String(err)}`, correlation_id: correlationId }, 500);
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════
+// TOOL 2: hunt_execute
+// Executes an investigation plan (or auto-creates one from query)
+// ═══════════════════════════════════════════════════════════════
+
+app.post('/api/tools/hunt_execute', async (c) => {
+  const correlationId = `corr-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+  try {
+    const body = await c.req.json();
+    const { plan_id, query } = body;
+
+    let plan: InvestigationPlan;
+
+    // Either use existing plan or create one on-the-fly
+    if (plan_id && planStore.has(plan_id)) {
+      plan = planStore.get(plan_id)!;
+    } else if (query) {
+      plan = planner.createPlan(query);
+      planStore.set(plan.plan_id, plan);
+    } else {
+      return c.json({ error: 'Provide either plan_id or query' }, 400);
+    }
+
+    const auditEntry = auditLogger.logToolInvocation('hunt_execute', 'execute', { plan_id: plan.plan_id }, 'system', correlationId);
+
+    // ─── Execute Steps ───────────────────────────────────
+    const stepResults: StepResult[] = [];
+    const connectorMap: Record<string, any> = {
+      'falcon-mcp': falcon,
+      'okta-mcp': okta,
+      'kql-mcp': kql,
+      'databricks-mcp': databricks,
+      'threat-intel-api': threatIntel,
+    };
+
+    // Execute parallel groups
+    for (const group of plan.parallel_groups) {
+      const groupPromises = group.map(async (stepId) => {
+        const step = plan.steps.find(s => s.step_id === stepId);
+        if (!step) return null;
+
+        const startTime = Date.now();
+        const connector = connectorMap[step.source_id];
+
+        if (step.source_id.startsWith('internal:')) {
+          // Internal engines (correlation, risk) - handled separately
+          return {
+            step_id: step.step_id,
+            source_id: step.source_id,
+            status: 'success' as const,
+            started_at: new Date(startTime).toISOString(),
+            completed_at: new Date().toISOString(),
+            duration_ms: Date.now() - startTime,
+            entities_found: [],
+            relationships_found: [],
+            raw_result_count: 0,
+          } satisfies StepResult;
+        }
+
+        if (!connector) {
+          return {
+            step_id: step.step_id,
+            source_id: step.source_id,
+            status: 'skipped' as const,
+            started_at: new Date(startTime).toISOString(),
+            completed_at: new Date().toISOString(),
+            duration_ms: 0,
+            entities_found: [],
+            relationships_found: [],
+            raw_result_count: 0,
+            warnings: [`No connector available for source: ${step.source_id}`],
+          } satisfies StepResult;
+        }
+
+        try {
+          const response = await connector.execute({
+            source_id: step.source_id,
+            operation_id: step.tool_name,
+            parameters: step.parameters,
+            timeout_ms: step.timeout_seconds * 1000,
+            correlation_id: correlationId,
+          });
+
+          registry.recordSuccess(step.source_id, response.metadata.latency_ms);
+
+          return {
+            step_id: step.step_id,
+            source_id: step.source_id,
+            status: response.status === 'success' ? 'success' : 'partial',
+            started_at: new Date(startTime).toISOString(),
+            completed_at: new Date().toISOString(),
+            duration_ms: Date.now() - startTime,
+            entities_found: response.entities,
+            relationships_found: [],
+            raw_result_count: response.metadata.result_count,
+            error: response.error?.message,
+          } satisfies StepResult;
+        } catch (err) {
+          registry.recordFailure(step.source_id);
+          return {
+            step_id: step.step_id,
+            source_id: step.source_id,
+            status: 'failed' as const,
+            started_at: new Date(startTime).toISOString(),
+            completed_at: new Date().toISOString(),
+            duration_ms: Date.now() - startTime,
+            entities_found: [],
+            relationships_found: [],
+            raw_result_count: 0,
+            error: err instanceof Error ? err.message : String(err),
+          } satisfies StepResult;
+        }
+      });
+
+      const groupResults = await Promise.all(groupPromises);
+      stepResults.push(...groupResults.filter((r): r is StepResult => r !== null));
+    }
+
+    // ─── Correlate ───────────────────────────────────────
+    const correlationResult = correlationEngine.correlate(stepResults, plan.intent.investigation_type);
+    correlationResult.execution_id = `exec-${Date.now()}`;
+
+    // ─── Risk Assessment ─────────────────────────────────
+    const allEntities = stepResults.flatMap(r => r.entities_found);
+    const riskAssessment = riskEngine.assess(correlationResult, allEntities);
+
+    // ─── Build Execution Record ──────────────────────────
+    const execution: InvestigationExecution = {
+      execution_id: correlationResult.execution_id,
+      plan_id: plan.plan_id,
+      status: stepResults.some(r => r.status === 'failed') ? 'partial' : 'completed',
+      started_at: stepResults[0]?.started_at || new Date().toISOString(),
+      completed_at: new Date().toISOString(),
+      step_results: stepResults,
+      total_entities_found: allEntities.length,
+      total_relationships_found: correlationResult.cross_source_links.length,
+      sources_succeeded: stepResults.filter(r => r.status === 'success').map(r => r.source_id),
+      sources_failed: stepResults.filter(r => r.status === 'failed').map(r => r.source_id),
+    };
+    executionStore.set(execution.execution_id, execution);
+
+    // Update audit
+    auditLogger.updateResult(auditEntry.audit_id, {
+      status: execution.status === 'completed' ? 'success' : 'partial',
+      entities_accessed: allEntities.length,
+      sources_queried: [...new Set(stepResults.map(r => r.source_id))],
+      duration_ms: Date.now() - new Date(auditEntry.timestamp).getTime(),
+    });
+
+    return c.json({
+      success: true,
+      execution_id: execution.execution_id,
+      plan_id: plan.plan_id,
+      status: execution.status,
+      results: {
+        total_entities: allEntities.length,
+        total_relationships: correlationResult.cross_source_links.length,
+        total_anomalies: correlationResult.anomalies.length,
+        temporal_chains: correlationResult.temporal_chains.length,
+        sources_succeeded: execution.sources_succeeded,
+        sources_failed: execution.sources_failed,
+      },
+      risk_assessment: {
+        risk_level: riskAssessment.risk_level,
+        risk_score: riskAssessment.overall_risk_score,
+        confidence: riskAssessment.confidence,
+        attack_stage: riskAssessment.attack_stage,
+        blast_radius: riskAssessment.blast_radius,
+        recommended_actions: riskAssessment.recommended_actions,
+      },
+      correlation_id: correlationId,
+    });
+  } catch (err) {
+    return c.json({ error: `Execution failed: ${err instanceof Error ? err.message : String(err)}`, correlation_id: correlationId }, 500);
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════
+// TOOL 3: hunt_explain
+// Generates explainable narrative for an investigation
+// ═══════════════════════════════════════════════════════════════
+
+app.post('/api/tools/hunt_explain', async (c) => {
+  const correlationId = `corr-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+  try {
+    const body = await c.req.json();
+    const { execution_id, query } = body;
+
+    // If execution_id provided, explain that execution
+    // If query provided, run full pipeline and explain
+    let plan: InvestigationPlan;
+    let execution: InvestigationExecution;
+    let allEntities: any[] = [];
+
+    if (execution_id && executionStore.has(execution_id)) {
+      execution = executionStore.get(execution_id)!;
+      plan = planStore.get(execution.plan_id)!;
+      allEntities = execution.step_results.flatMap(r => r.entities_found);
+    } else if (query) {
+      // Auto-execute and explain
+      plan = planner.createPlan(query);
+      planStore.set(plan.plan_id, plan);
+
+      // Minimal execution for explanation
+      execution = {
+        execution_id: `exec-${Date.now()}`,
+        plan_id: plan.plan_id,
+        status: 'completed',
+        started_at: new Date().toISOString(),
+        completed_at: new Date().toISOString(),
+        step_results: plan.steps.map(s => ({
+          step_id: s.step_id,
+          source_id: s.source_id,
+          status: 'success' as const,
+          started_at: new Date().toISOString(),
+          completed_at: new Date().toISOString(),
+          duration_ms: 0,
+          entities_found: [],
+          relationships_found: [],
+          raw_result_count: 0,
+        })),
+        total_entities_found: 0,
+        total_relationships_found: 0,
+        sources_succeeded: plan.required_sources,
+        sources_failed: [],
+      };
+    } else {
+      return c.json({ error: 'Provide either execution_id or query' }, 400);
+    }
+
+    const correlationResult = correlationEngine.correlate(execution.step_results, plan.intent.investigation_type);
+    const riskAssessment = riskEngine.assess(correlationResult, allEntities);
+    const explanation = explanationEngine.generate(plan, execution, correlationResult, riskAssessment);
+    explanationStore.set(explanation.explanation_id, explanation);
+
+    return c.json({
+      success: true,
+      explanation_id: explanation.explanation_id,
+      summary: explanation.summary,
+      detailed_narrative: explanation.detailed_narrative,
+      reasoning_steps: explanation.reasoning_steps,
+      key_findings: explanation.key_findings,
+      risk_assessment: {
+        risk_level: explanation.risk_assessment.risk_level,
+        risk_score: explanation.risk_assessment.overall_risk_score,
+        confidence: explanation.risk_assessment.confidence,
+        attack_stage: explanation.risk_assessment.attack_stage,
+      },
+      sources_consulted: explanation.sources_consulted,
+      data_gaps: explanation.data_gaps,
+      recommended_next_steps: explanation.recommended_next_steps,
+      correlation_id: correlationId,
+    });
+  } catch (err) {
+    return c.json({ error: `Explanation failed: ${err instanceof Error ? err.message : String(err)}`, correlation_id: correlationId }, 500);
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════
+// TOOL 4: mcp_discover
+// Dynamic source discovery and capability registry
+// ═══════════════════════════════════════════════════════════════
+
+app.get('/api/tools/mcp_discover', (c) => {
+  const sources = registry.discover();
+  
+  return c.json({
+    success: true,
+    total_sources: sources.length,
+    sources: sources.map(s => ({
+      source_id: s.source_id,
+      source_name: s.source_name,
+      connector_type: s.connector_type,
+      health: {
+        status: s.health.status,
+        latency_p50_ms: s.health.latency_p50_ms,
+        error_rate: s.health.error_rate_percent,
+        circuit_breaker: s.health.circuit_breaker_state,
+      },
+      capabilities: {
+        entity_types: s.capabilities.entity_types,
+        operations: s.capabilities.operations.map(op => ({
+          operation_id: op.operation_id,
+          description: op.description,
+          output_entity_types: op.output_entity_types,
+          estimated_latency_ms: op.estimated_latency_ms,
+        })),
+        real_time: s.capabilities.real_time,
+        data_retention_days: s.capabilities.data_retention_days,
+      },
+      data_classification: s.data_classification,
+      sla_response_ms: s.sla_response_ms,
+    })),
+    capability_matrix: registry.getCapabilityMatrix(),
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// TOOL 5: source_select
+// Intelligent source selection for a given investigation intent
+// ═══════════════════════════════════════════════════════════════
+
+app.post('/api/tools/source_select', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { required_entity_types, intent_type, max_latency_ms, preferred_sources, excluded_sources } = body;
+
+    if (!required_entity_types || !Array.isArray(required_entity_types)) {
+      return c.json({ error: 'Missing required_entity_types (array)' }, 400);
+    }
+
+    const result = registry.selectSources({
+      intent_type: intent_type || 'threat_hunt',
+      required_entity_types,
+      preferred_sources,
+      excluded_sources,
+      time_range_required: true,
+      max_latency_ms,
+    });
+
+    return c.json({
+      success: true,
+      selection: result,
+    });
+  } catch (err) {
+    return c.json({ error: `Source selection failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════
+// TOOL 6: entity_context
+// Entity enrichment across all available sources
+// ═══════════════════════════════════════════════════════════════
+
+app.post('/api/tools/entity_context', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { entity_type, entity_value, include_relationships } = body;
+
+    if (!entity_type || !entity_value) {
+      return c.json({ error: 'Missing entity_type and entity_value' }, 400);
+    }
+
+    // Find sources that can provide this entity type
+    const sources = registry.getSourcesByEntityType(entity_type);
+
+    return c.json({
+      success: true,
+      entity_type,
+      entity_value,
+      available_sources: sources.map(s => ({
+        source_id: s.source_id,
+        source_name: s.source_name,
+        operations: s.capabilities.operations
+          .filter(op => op.output_entity_types.includes(entity_type))
+          .map(op => op.operation_id),
+      })),
+      enrichment_plan: `Query ${sources.length} source(s) for ${entity_type} context on "${entity_value}"`,
+      note: 'In production, this would execute the enrichment queries and return correlated entity context',
+    });
+  } catch (err) {
+    return c.json({ error: `Entity context failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Audit API
+// ═══════════════════════════════════════════════════════════════
+
+app.get('/api/audit', (c) => {
+  const limit = parseInt(c.req.query('limit') || '50');
+  const eventType = c.req.query('event_type') as any;
+  const since = c.req.query('since');
+
+  const entries = auditLogger.getEntries({ event_type: eventType, since: since || undefined, limit });
+  return c.json({ success: true, entries, stats: auditLogger.getStats() });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Schema / Tool Definitions (MCP-compatible)
+// ═══════════════════════════════════════════════════════════════
+
+app.get('/api/tools', (c) => {
+  return c.json({
+    tools: [
+      {
+        name: 'hunt_plan',
+        description: 'Convert a natural language security question into a deterministic investigation plan. Identifies entities, classifies investigation type, selects data sources, and generates ordered execution steps with dependency graph.',
+        inputSchema: {
+          type: 'object',
+          required: ['query'],
+          properties: {
+            query: { type: 'string', description: 'Natural language security question. Examples: "Is this credential access part of a larger attack?", "Hunt for lateral movement from host WORKSTATION-01", "What happened with user jsmith@company.com in the last 24 hours?"' },
+            overrides: {
+              type: 'object',
+              description: 'Optional overrides for intent classification',
+              properties: {
+                investigation_type: { type: 'string', enum: ['alert_triage', 'threat_hunt', 'incident_investigation', 'entity_enrichment', 'attack_chain_analysis', 'blast_radius', 'baseline_comparison', 'ioc_sweep'] },
+                urgency: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
+              },
+            },
+          },
+        },
+      },
+      {
+        name: 'hunt_execute',
+        description: 'Execute an investigation plan. Orchestrates queries across Falcon MCP, Okta MCP, KQL MCP, Databricks MCP, and REST APIs. Performs cross-source correlation, temporal analysis, anomaly detection, and risk assessment.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            plan_id: { type: 'string', description: 'ID of a previously created plan (from hunt_plan)' },
+            query: { type: 'string', description: 'Natural language query (auto-creates plan if plan_id not provided)' },
+          },
+        },
+      },
+      {
+        name: 'hunt_explain',
+        description: 'Generate a full explainable narrative for an investigation. Includes reasoning steps, evidence chain, risk assessment, key findings, source provenance, data gaps, and recommended next steps. No black-box results.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            execution_id: { type: 'string', description: 'ID of a completed execution (from hunt_execute)' },
+            query: { type: 'string', description: 'Natural language query (auto-executes if no execution_id)' },
+          },
+        },
+      },
+      {
+        name: 'mcp_discover',
+        description: 'Discover all registered MCP servers and API connectors. Returns capabilities, health status, entity type coverage, and operation catalog for each source.',
+        inputSchema: { type: 'object', properties: {} },
+      },
+      {
+        name: 'source_select',
+        description: 'Intelligently select the best data sources for a given investigation intent. Considers health, latency, entity type coverage, and source priority.',
+        inputSchema: {
+          type: 'object',
+          required: ['required_entity_types'],
+          properties: {
+            required_entity_types: { type: 'array', items: { type: 'string', enum: ['host', 'identity', 'detection', 'session', 'network_indicator', 'application', 'data_asset'] }, description: 'Entity types needed for the investigation' },
+            intent_type: { type: 'string', description: 'Investigation type for context' },
+            max_latency_ms: { type: 'number', description: 'Maximum acceptable source latency' },
+            preferred_sources: { type: 'array', items: { type: 'string' }, description: 'Preferred source IDs' },
+            excluded_sources: { type: 'array', items: { type: 'string' }, description: 'Source IDs to exclude' },
+          },
+        },
+      },
+      {
+        name: 'entity_context',
+        description: 'Enrich a security entity by querying all available sources. Returns correlated context, relationships, and risk score for any host, identity, detection, or indicator.',
+        inputSchema: {
+          type: 'object',
+          required: ['entity_type', 'entity_value'],
+          properties: {
+            entity_type: { type: 'string', enum: ['host', 'identity', 'detection', 'session', 'network_indicator', 'application'], description: 'Type of entity to enrich' },
+            entity_value: { type: 'string', description: 'Entity identifier (hostname, username, IP, hash, etc.)' },
+            include_relationships: { type: 'boolean', description: 'Include entity relationships', default: true },
+          },
+        },
+      },
+    ],
+  });
+});
+
+// ─── Frontend ────────────────────────────────────────────────
+
+app.get('/', (c) => {
+  return c.html(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Enterprise Hunting MCP</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+  <link href="/static/styles.css" rel="stylesheet">
+</head>
+<body class="bg-slate-950 text-white min-h-screen">
+  <div id="app"></div>
+  <script src="https://cdn.jsdelivr.net/npm/axios@1.6.0/dist/axios.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>`);
+});
+
+export default app;

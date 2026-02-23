@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.wrangler/
+.pm2/
+*.log
+.env
+.dev.vars
+*.pid
+*.tar.gz
