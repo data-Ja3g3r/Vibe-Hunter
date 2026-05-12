@@ -3,7 +3,7 @@
 ## Project Overview
 - **Name**: Vibe Hunter - Enterprise Internal Hunting MCP
 - **Goal**: Multi-framework security investigation engine that orchestrates across multiple data sources, performs cross-source correlation, risk assessment, and kill chain analysis using 6 security frameworks
-- **Status**: Active Development (v2.1)
+- **Status**: Active Development (v3.0)
 
 ## URLs
 - **Dashboard**: http://localhost:3000
@@ -78,15 +78,59 @@ The MCP now integrates with CrowdStrike Falcon Next-Gen SIEM (LogScale) to searc
 - Prioritized countermeasure recommendations from all 6 frameworks
 - Risk amplifier calculation based on chain progression
 
-### Interactive Dashboard (8 Tabs)
+### Detection Engineering Module (NEW v3.0)
+Full detection rule lifecycle management with auto-generation capabilities.
+
+#### Detection Engineering Engine
+- **Rule Creation**: Create detection rules from MITRE ATT&CK technique IDs with auto-generated CQL/KQL queries
+- **Tactic Bulk Generation**: Generate all detection rules for an entire tactic (8 tactics supported)
+- **Rule Lifecycle State Machine**: `draft → testing → validated → deployed → tuning → deprecated/disabled`
+- **Validation Framework**: Syntax checks, required field verification, severity appropriateness, confidence scoring
+- **Testing Framework**: Define test cases (TP/TN/edge cases), simulate rule execution, pass/fail reporting
+- **Deployment Readiness Check**: Blockers analysis, recommendations before production deployment
+- **Supported Languages**: CQL, KQL, Sigma, Splunk SPL, EQL, YARA, custom
+- **Auto-Generated CQL Queries**: Tactic-specific templates for credential_access, lateral_movement, execution, defense_evasion, exfiltration, impact, persistence, privilege_escalation
+
+#### Detection Tuning Engine
+- **False Positive Analysis**: Categorize FPs, identify patterns (time-based, source-based), generate tuning recommendations
+- **Exclusion Management**: Scoped exclusions (global, per_host, per_user, per_source, time_based) with TTL auto-expiration
+- **Tuning History & Rollback**: Full version history of tuning actions with one-click rollback
+- **Severity Adjustment Recommendations**: Auto-suggest severity changes based on FP/TP rates
+- **Threshold Adjustment**: Recommend threshold changes based on detection patterns
+- **Expired Exclusion Cleanup**: Automatic and manual cleanup of time-boxed exclusions
+
+#### Detection Recommendation Engine
+- **MITRE ATT&CK Coverage Assessment**: Assess coverage across all 46+ techniques in the framework registry
+- **Coverage Gap Analysis**: Identify uncovered techniques ranked by threat relevance and actor usage
+- **Priority Scoring**: Weighted scoring based on threat actors, recent incidents, data source availability
+- **Detection Suggestions**: Auto-generated detection approaches with CQL/KQL query templates per gap
+- **Tactic Drill-Down**: View recommendations filtered by specific MITRE tactic
+- **Cross-Framework Mapping**: Gaps include D3FEND defensive countermeasures, CAPEC patterns, NIST CSF functions
+- **Maturity Scoring**: Detection maturity levels (initial → managed → defined → measured → optimizing)
+
+### Cost/Token Governance Layer (NEW v3.0)
+Enterprise cost management for multi-source security operations.
+
+- **Usage Tracking**: Per-source, per-operation, per-user, per-investigation token/API call/cost tracking
+- **Budget Management**: Create budgets with soft (warn) or hard (block) enforcement, daily/weekly/monthly periods
+- **Default Source Cost Configs**: Pre-configured pricing for falcon-mcp, okta-mcp, azure-kql-mcp, ngsiem-connector, databricks-mcp, rest-api-generic
+- **Anomaly Detection**: Daily cost spikes (2+ std deviations), excessive retry detection, per-source anomalies
+- **Optimization Suggestions**: Caching recommendations, deduplication opportunities, source switching, rate limiting
+- **Cost Reporting**: 30-day trend reports with daily breakdown, by-source/by-user/by-operation views
+- **Cache Hit Rate Tracking**: Monitor and optimize caching effectiveness
+
+### Interactive Dashboard (11 Tabs)
 1. **Hunt** - NL investigation query with Plan/Execute/Explain pipeline
 2. **Kill Chain** - Multi-framework kill chain overlay with toggleable framework layers
 3. **ATT&CK Matrix** - Navigator-style interactive matrix (color by severity/defense/AI/platform)
-4. **Technique Explorer** - Search & browse techniques with cross-framework drill-down modal
-5. **Sources** - Real-time connector health, capabilities, and metrics
-6. **Tool Schema** - MCP tool interface definitions (JSON Schema)
-7. **Architecture** - System architecture diagram and design principles
-8. **Audit** - Immutable audit trail of all tool invocations
+4. **ATLAS Matrix** - AI/ML adversarial threat landscape visualization
+5. **Technique Explorer** - Search & browse techniques with cross-framework drill-down modal
+6. **Sources** - Real-time connector health, capabilities, and metrics
+7. **Tool Schema** - MCP tool interface definitions (JSON Schema)
+8. **Architecture** - System architecture diagram and design principles
+9. **Detection Eng** - Rule Engineering (create/validate/test/deploy), Tuning (FP analysis/exclusions/rollback), Recommendations (coverage gaps/suggestions)
+10. **Governance** - Cost/Token dashboard with stats, reports, budgets, source cost configs, anomalies, optimization suggestions
+11. **Audit** - Immutable audit trail of all tool invocations
 
 ### Investigation Pipeline
 - NL intent parsing with entity extraction (IP, hostname, email, username, hash, MITRE technique, CVE, domain)
@@ -135,6 +179,42 @@ The MCP now integrates with CrowdStrike Falcon Next-Gen SIEM (LogScale) to searc
 | GET | `/api/atlas/case-studies` | ATLAS case studies |
 | GET | `/api/atlas/technique/:id` | ATLAS technique detail |
 | GET | `/api/audit` | Audit trail entries |
+| **Detection Engineering** | | |
+| POST | `/api/detection/rules` | Create detection rule |
+| POST | `/api/detection/rules/from-technique` | Auto-generate rule from MITRE technique ID |
+| GET | `/api/detection/rules` | List all detection rules |
+| GET | `/api/detection/rules/:ruleId` | Get rule detail |
+| POST | `/api/detection/rules/:ruleId/status` | Update rule status (lifecycle transition) |
+| POST | `/api/detection/rules/:ruleId/validate` | Validate rule (syntax, fields, severity) |
+| POST | `/api/detection/rules/:ruleId/deploy-check` | Check deployment readiness |
+| POST | `/api/detection/rules/:ruleId/tests` | Add test case to rule |
+| POST | `/api/detection/rules/:ruleId/run-tests` | Execute all test cases |
+| POST | `/api/detection/generate-tactic` | Generate all rules for a tactic |
+| GET | `/api/detection/engineering/stats` | Engineering module statistics |
+| **Detection Tuning** | | |
+| POST | `/api/detection/tuning/analyze` | Analyze false positives for a rule |
+| POST | `/api/detection/tuning/apply` | Apply tuning action |
+| POST | `/api/detection/tuning/rollback` | Rollback last tuning action |
+| GET | `/api/detection/tuning/report/:ruleId` | Get tuning report for a rule |
+| POST | `/api/detection/tuning/exclusion` | Add scoped exclusion |
+| GET | `/api/detection/tuning/expired-exclusions` | List expired exclusions |
+| POST | `/api/detection/tuning/clean-expired` | Clean up expired exclusions |
+| GET | `/api/detection/tuning/stats` | Tuning module statistics |
+| POST | `/api/detection/tuning/severity-check/:ruleId` | Check severity adjustment recommendation |
+| **Detection Recommendations** | | |
+| GET | `/api/detection/recommendations/coverage` | Full ATT&CK coverage report |
+| GET | `/api/detection/recommendations/gaps?limit=N` | Top priority coverage gaps |
+| GET | `/api/detection/recommendations/tactic/:tactic` | Recommendations for specific tactic |
+| GET | `/api/detection/recommendations/stats` | Recommendation module statistics |
+| **Cost Governance** | | |
+| GET | `/api/governance/stats` | Governance overview (costs, budgets, cache rates) |
+| GET | `/api/governance/report` | Full 30-day cost report with trends |
+| POST | `/api/governance/budgets` | Create budget (soft/hard enforcement) |
+| GET | `/api/governance/budgets` | List all budgets with utilization |
+| GET | `/api/governance/usage` | Raw usage records |
+| GET | `/api/governance/source-costs` | Source cost configurations |
+| POST | `/api/governance/source-costs` | Update source cost config |
+| POST | `/api/governance/check-budget` | Check if request is within budget |
 
 ## Architecture
 
@@ -145,8 +225,10 @@ NL Query → Intent Parse → Plan → Parallel Exec → Correlate
 6 Frameworks: ATT&CK + ATLAS + D3FEND + Kill Chain + CAPEC + NIST CSF
 6 Connectors: Falcon FQL + Falcon NGSIEM + Okta + KQL + Databricks + REST APIs
 3 Engines: Correlation + Risk + Explanation
+3 Detection Engines: Engineering + Tuning + Recommendation
 1 Kill Chain Engine with multi-framework overlay
 1 CQL Query Builder for NGSIEM translation
+1 Cost/Token Governance Layer
 
 Data Flow:
   ┌──────────────┐    ┌──────────────────┐    ┌──────────────┐
@@ -228,7 +310,7 @@ THREAT_INTEL_TOKEN=your-ti-api-token
 }
 ```
 
-### Available MCP Tools (8 tools)
+### Available MCP Tools (12 tools)
 1. `hunt_plan` — NL query → investigation plan
 2. `hunt_execute` — Execute plan across all connectors
 3. `hunt_explain` — Generate explainable narrative
@@ -237,6 +319,10 @@ THREAT_INTEL_TOKEN=your-ti-api-token
 6. `technique_lookup` — Cross-framework technique mapping
 7. `mcp_discover` — Source discovery and health
 8. `ngsiem_hunt` — Direct NGSIEM CQL query builder
+9. `detection_engineering` — Rule lifecycle: create_from_technique, validate, run_tests, list, stats, generate_tactic
+10. `detection_tuning` — FP management: analyze_fps, apply, rollback, report, stats, severity_check
+11. `detection_recommendations` — Coverage analysis: coverage_report, top_gaps, tactic_recommendations, stats
+12. `cost_governance` — Cost management: stats, report, budgets, check_budget, usage
 
 ## Pending / Not Yet Started
 - Production MCP-to-MCP stdio integration (stub connectors → real calls)
@@ -248,6 +334,11 @@ THREAT_INTEL_TOKEN=your-ti-api-token
 - Integration and unit tests
 - Deployment automation (Cloudflare Pages)
 - Documentation site
+- Persistent storage for detection rules (currently in-memory)
+- Detection rule import/export (Sigma, YARA)
+- Cost governance alerting (email/webhook on budget thresholds)
+- Detection rule sharing/marketplace
+- Historical cost trend analysis and forecasting
 
 ## Development
 
@@ -271,4 +362,4 @@ curl http://localhost:3000/api/ngsiem/operations
 ```
 
 ## Last Updated
-2026-02-23
+2026-05-12
