@@ -46,6 +46,8 @@ import { OktaConnector } from './connectors/okta-connector.js';
 import { KQLConnector } from './connectors/kql-connector.js';
 import { DatabricksConnector, RestAPIConnector } from './connectors/other-connectors.js';
 import { NGSIEMConnector, CQLQueryBuilder } from './connectors/ngsiem-connector.js';
+import { CharlotteAIConnector } from './connectors/charlotte-connector.js';
+import { PaloAltoConnector } from './connectors/paloalto-connector.js';
 
 // ── Initialize (same as index.tsx) ──
 const registry = new SourceRegistry();
@@ -61,12 +63,16 @@ const okta = new OktaConnector();
 const kql = new KQLConnector();
 const databricks = new DatabricksConnector();
 const ngsiem = new NGSIEMConnector();
+const charlotteAI = new CharlotteAIConnector();
+const paloalto = new PaloAltoConnector();
 const cqlBuilder = new CQLQueryBuilder();
 registry.register(falcon.registration);
 registry.register(okta.registration);
 registry.register(kql.registration);
 registry.register(databricks.registration);
 registry.register(ngsiem.registration);
+registry.register(charlotteAI.registration);
+registry.register(paloalto.registration);
 
 const threatIntel = new RestAPIConnector({
   source_id: 'threat-intel-api',
@@ -716,6 +722,126 @@ server.tool(
     }
 
     return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+  }
+);
+
+// ─── Tool 13: charlotte_ai ───────────────────────────────────
+
+server.tool(
+  'charlotte_ai',
+  'Interact with CrowdStrike Charlotte AI — the platform\'s generative AI analyst. Provides NL-driven alert triage, investigation summaries, threat assessments, remediation guidance, identity risk analysis, exposure analysis, and freeform AI-powered security Q&A. Higher latency than raw FQL queries due to LLM inference.',
+  {
+    action: z.enum([
+      'triage_alert', 'investigate_summary', 'threat_assess',
+      'remediation_guide', 'identity_risk_assess', 'exposure_analysis', 'ask_charlotte',
+    ]).describe('Charlotte AI action: triage_alert (AI-powered alert triage with context), investigate_summary (NL investigation summary), threat_assess (threat actor/campaign assessment), remediation_guide (step-by-step remediation), identity_risk_assess (identity compromise likelihood), exposure_analysis (external exposure assessment), ask_charlotte (freeform security question)'),
+    alert_id: z.string().optional().describe('Alert/detection ID for triage_alert'),
+    detection_ids: z.array(z.string()).optional().describe('Detection IDs for investigate_summary'),
+    query: z.string().optional().describe('Natural language query for ask_charlotte, threat_assess, or context for other actions'),
+    entity: z.object({
+      type: z.enum(['hostname', 'username', 'ip', 'domain', 'hash']),
+      value: z.string(),
+    }).optional().describe('Entity for identity_risk_assess or exposure_analysis'),
+    include_remediation: z.boolean().optional().describe('Include remediation steps in response (default: true)'),
+  },
+  async ({ action, alert_id, detection_ids, query, entity, include_remediation }) => {
+    const params: Record<string, unknown> = { operation: action };
+    if (alert_id) params.alert_id = alert_id;
+    if (detection_ids) params.detection_ids = detection_ids;
+    if (query) params.query = query;
+    if (entity) params.entity = entity;
+    if (include_remediation !== undefined) params.include_remediation = include_remediation;
+
+    try {
+      const result = await charlotteAI.execute(action, params);
+      return {
+        content: [{
+          type: 'text' as const,
+          text: JSON.stringify({
+            source: 'charlotte-ai',
+            action,
+            ...result,
+            note: 'Charlotte AI responses are LLM-generated assessments. Cross-validate critical findings with raw Falcon FQL data via hunt_execute or ngsiem_hunt.',
+          }, null, 2),
+        }],
+      };
+    } catch (err: any) {
+      return { content: [{ type: 'text' as const, text: `Charlotte AI error: ${err.message}` }] };
+    }
+  }
+);
+
+// ─── Tool 14: paloalto_cortex ────────────────────────────────
+
+server.tool(
+  'paloalto_cortex',
+  'Query Palo Alto Networks security infrastructure. Dual-mode: Cortex XSIAM MCP (cases, incidents, XQL queries, assets, endpoints, alerts, compliance, IOC sweep) + PAN-OS REST API (firewall rules, threat logs, traffic logs, URL logs, WildFire verdicts, GlobalProtect sessions).',
+  {
+    action: z.enum([
+      'get_cases', 'update_case', 'get_incidents', 'execute_xql',
+      'get_assets', 'get_endpoints', 'get_alerts', 'get_compliance', 'sweep_indicators',
+      'search_firewall_rules', 'get_threat_logs', 'get_traffic_logs',
+      'get_url_logs', 'wildfire_verdict', 'get_globalprotect_sessions',
+    ]).describe('Cortex MCP: get_cases, update_case, get_incidents, execute_xql, get_assets, get_endpoints, get_alerts, get_compliance, sweep_indicators | PAN-OS API: search_firewall_rules, get_threat_logs, get_traffic_logs, get_url_logs, wildfire_verdict, get_globalprotect_sessions'),
+    // Cortex params
+    case_id: z.string().optional().describe('Case ID for get_cases (single) or update_case'),
+    incident_id: z.string().optional().describe('Incident ID for get_incidents (single)'),
+    xql_query: z.string().optional().describe('XQL query for execute_xql (Cortex XSIAM Extended Query Language)'),
+    status: z.string().optional().describe('Filter by status (cases/incidents/alerts)'),
+    severity: z.string().optional().describe('Filter by severity (cases/incidents/alerts)'),
+    // PAN-OS params
+    rule_name: z.string().optional().describe('Firewall rule name pattern for search_firewall_rules'),
+    zone: z.string().optional().describe('Security zone filter for firewall rules'),
+    src_ip: z.string().optional().describe('Source IP filter for threat/traffic/URL logs'),
+    dst_ip: z.string().optional().describe('Destination IP filter for logs'),
+    hash: z.string().optional().describe('File hash for wildfire_verdict'),
+    // Common
+    indicators: z.array(z.object({
+      type: z.enum(['ip', 'domain', 'hash', 'url']),
+      value: z.string(),
+    })).optional().describe('IOCs for sweep_indicators'),
+    time_range_hours: z.number().optional().describe('Hours to look back (default: 168 = 7 days)'),
+    limit: z.number().optional().describe('Max results to return (default: 100)'),
+  },
+  async ({ action, case_id, incident_id, xql_query, status, severity, rule_name, zone, src_ip, dst_ip, hash, indicators, time_range_hours, limit }) => {
+    const hours = time_range_hours || 168;
+    const now = new Date();
+    const start = new Date(now.getTime() - hours * 60 * 60 * 1000);
+    const params: Record<string, unknown> = {
+      operation: action,
+      time_range: { start: start.toISOString(), end: now.toISOString() },
+      limit: limit || 100,
+    };
+    if (case_id) params.case_id = case_id;
+    if (incident_id) params.incident_id = incident_id;
+    if (xql_query) params.xql_query = xql_query;
+    if (status) params.status = status;
+    if (severity) params.severity = severity;
+    if (rule_name) params.rule_name = rule_name;
+    if (zone) params.zone = zone;
+    if (src_ip) params.src_ip = src_ip;
+    if (dst_ip) params.dst_ip = dst_ip;
+    if (hash) params.hash = hash;
+    if (indicators) params.indicators = indicators;
+
+    try {
+      const result = await paloalto.execute(action, params);
+      return {
+        content: [{
+          type: 'text' as const,
+          text: JSON.stringify({
+            source: 'paloalto-cortex',
+            action,
+            ...result,
+            note: action.startsWith('get_') || action === 'execute_xql' || action === 'sweep_indicators'
+              ? 'Cortex XSIAM MCP query — results from the Extended Data Lake (XDL).'
+              : 'PAN-OS REST API query — results from firewall/WildFire/GlobalProtect.',
+          }, null, 2),
+        }],
+      };
+    } catch (err: any) {
+      return { content: [{ type: 'text' as const, text: `Palo Alto error: ${err.message}` }] };
+    }
   }
 );
 

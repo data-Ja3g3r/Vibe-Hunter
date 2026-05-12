@@ -371,6 +371,54 @@ export class InvestigationPlanner {
       ));
     }
 
+    // 6. Charlotte AI: AI-powered triage and threat assessment
+    if (sources.some(s => s.includes('charlotte'))) {
+      steps.push(this.createStep('step-charlotte-triage',
+        'Charlotte AI: AI-powered alert triage with contextual analysis',
+        'charlotte-ai',
+        'triage_alert',
+        { entities, time_range: intent.scope.time_range },
+        ['detection', 'host', 'identity']
+      ));
+
+      steps.push(this.createStep('step-charlotte-threat',
+        'Charlotte AI: Assess threat actor TTPs and campaign attribution',
+        'charlotte-ai',
+        'threat_assess',
+        { entities, time_range: intent.scope.time_range },
+        ['detection']
+      ));
+    }
+
+    // 7. Palo Alto: Firewall logs, threat logs, and Cortex alerts
+    if (sources.some(s => s.includes('paloalto'))) {
+      steps.push(this.createStep('step-paloalto-alerts',
+        'Palo Alto Cortex: Query XSIAM alerts correlated with triage entities',
+        'paloalto-cortex',
+        'get_alerts',
+        { entities, time_range: intent.scope.time_range },
+        ['detection', 'host']
+      ));
+
+      steps.push(this.createStep('step-paloalto-threat-logs',
+        'PAN-OS: Retrieve threat logs (IPS/AV/anti-spyware) for triage entities',
+        'paloalto-cortex',
+        'get_threat_logs',
+        { entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'detection']
+      ));
+
+      if (entities.some(e => ['ip', 'domain', 'hash'].includes(e.type))) {
+        steps.push(this.createStep('step-paloalto-ioc-sweep',
+          'Palo Alto Cortex: Sweep IOCs across Extended Data Lake',
+          'paloalto-cortex',
+          'sweep_indicators',
+          { indicators: entities.filter(e => ['ip', 'domain', 'hash'].includes(e.type)), time_range: intent.scope.time_range },
+          ['network_indicator', 'detection', 'host']
+        ));
+      }
+    }
+
     return steps;
   }
 
@@ -463,16 +511,139 @@ export class InvestigationPlanner {
       ));
     }
 
+    // 6. Charlotte AI: Investigation summary and threat assessment
+    if (sources.some(s => s.includes('charlotte'))) {
+      steps.push(this.createStep('step-charlotte-summary',
+        'Charlotte AI: Generate NL investigation summary from collected evidence',
+        'charlotte-ai',
+        'investigate_summary',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host', 'identity']
+      ));
+
+      steps.push(this.createStep('step-charlotte-threat',
+        'Charlotte AI: Threat actor TTP analysis and campaign attribution',
+        'charlotte-ai',
+        'threat_assess',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection']
+      ));
+
+      steps.push(this.createStep('step-charlotte-remediation',
+        'Charlotte AI: Generate context-aware remediation guidance',
+        'charlotte-ai',
+        'remediation_guide',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host']
+      ));
+    }
+
+    // 7. Palo Alto: Comprehensive network security hunt
+    if (sources.some(s => s.includes('paloalto'))) {
+      // XQL threat hunt across Cortex Extended Data Lake
+      steps.push(this.createStep('step-paloalto-xql',
+        'Palo Alto Cortex: Execute XQL threat hunt across Extended Data Lake',
+        'paloalto-cortex',
+        'execute_xql',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host', 'network_indicator']
+      ));
+
+      // Firewall rule analysis
+      steps.push(this.createStep('step-paloalto-firewall',
+        'PAN-OS: Search firewall rules related to hunt entities',
+        'paloalto-cortex',
+        'search_firewall_rules',
+        { entities: intent.parsed_entities },
+        ['network_indicator']
+      ));
+
+      // Threat logs from PAN-OS
+      steps.push(this.createStep('step-paloalto-threat-logs',
+        'PAN-OS: Retrieve threat logs (IPS/AV/anti-spyware hits) for hunt entities',
+        'paloalto-cortex',
+        'get_threat_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'detection']
+      ));
+
+      // Traffic logs for network patterns
+      steps.push(this.createStep('step-paloalto-traffic',
+        'PAN-OS: Analyze traffic logs for suspicious connection patterns',
+        'paloalto-cortex',
+        'get_traffic_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'session']
+      ));
+
+      // DNS/URL logs
+      steps.push(this.createStep('step-paloalto-url',
+        'PAN-OS: Query URL filtering logs for malicious site access',
+        'paloalto-cortex',
+        'get_url_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator']
+      ));
+    }
+
     return steps;
   }
 
   // Simplified generators for other investigation types
   private generateIncidentSteps(intent: HuntIntent, sources: string[]): InvestigationStep[] {
-    return [
+    const steps = [
       ...this.generateAlertTriageSteps(intent, sources),
       this.createStep('step-timeline', 'Build full incident timeline', 'internal:correlation_engine',
         'build_timeline', { time_range: intent.scope.time_range }, ['detection', 'session', 'host']),
     ];
+
+    // Charlotte AI: Full investigation summary for incident reconstruction
+    if (sources.some(s => s.includes('charlotte'))) {
+      steps.push(this.createStep('step-charlotte-incident-summary',
+        'Charlotte AI: Generate comprehensive incident narrative with timeline analysis',
+        'charlotte-ai',
+        'investigate_summary',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host', 'identity']
+      ));
+
+      steps.push(this.createStep('step-charlotte-remediation',
+        'Charlotte AI: Incident-specific remediation and containment guidance',
+        'charlotte-ai',
+        'remediation_guide',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host']
+      ));
+    }
+
+    // Palo Alto: Incident context from Cortex cases and firewall
+    if (sources.some(s => s.includes('paloalto'))) {
+      steps.push(this.createStep('step-paloalto-cases',
+        'Palo Alto Cortex: Retrieve related XSIAM cases for incident correlation',
+        'paloalto-cortex',
+        'get_cases',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection']
+      ));
+
+      steps.push(this.createStep('step-paloalto-incidents',
+        'Palo Alto Cortex: Get XSIAM incidents linked to this investigation',
+        'paloalto-cortex',
+        'get_incidents',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host']
+      ));
+
+      steps.push(this.createStep('step-paloalto-threat-logs',
+        'PAN-OS: Retrieve threat logs (IPS/AV) correlated with incident entities',
+        'paloalto-cortex',
+        'get_threat_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'detection']
+      ));
+    }
+
+    return steps;
   }
 
   private generateEnrichmentSteps(intent: HuntIntent, sources: string[]): InvestigationStep[] {
@@ -482,6 +653,60 @@ export class InvestigationPlanner {
         `Enrich entity from ${source}`, source, 'get_entity_context',
         { entities: intent.parsed_entities }, intent.scope.entity_types));
     }
+
+    // Charlotte AI: Identity risk and exposure analysis for enrichment
+    if (sources.some(s => s.includes('charlotte'))) {
+      if (intent.parsed_entities.some(e => e.type === 'username' || e.type === 'email')) {
+        steps.push(this.createStep('step-charlotte-identity-risk',
+          'Charlotte AI: Assess identity compromise risk and anomalous behavior patterns',
+          'charlotte-ai',
+          'identity_risk_assess',
+          { entities: intent.parsed_entities },
+          ['identity']
+        ));
+      }
+
+      if (intent.parsed_entities.some(e => e.type === 'hostname' || e.type === 'ip' || e.type === 'domain')) {
+        steps.push(this.createStep('step-charlotte-exposure',
+          'Charlotte AI: Analyze external exposure and attack surface for entity',
+          'charlotte-ai',
+          'exposure_analysis',
+          { entities: intent.parsed_entities },
+          ['host', 'network_indicator']
+        ));
+      }
+    }
+
+    // Palo Alto: Asset and endpoint enrichment from Cortex
+    if (sources.some(s => s.includes('paloalto'))) {
+      steps.push(this.createStep('step-paloalto-assets',
+        'Palo Alto Cortex: Enrich entity with XSIAM asset inventory data',
+        'paloalto-cortex',
+        'get_assets',
+        { entities: intent.parsed_entities },
+        ['host']
+      ));
+
+      steps.push(this.createStep('step-paloalto-endpoints',
+        'Palo Alto Cortex: Get endpoint details and security posture from XSIAM',
+        'paloalto-cortex',
+        'get_endpoints',
+        { entities: intent.parsed_entities },
+        ['host']
+      ));
+
+      // GlobalProtect session data for VPN-connected entities
+      if (intent.parsed_entities.some(e => e.type === 'username' || e.type === 'ip')) {
+        steps.push(this.createStep('step-paloalto-gp',
+          'PAN-OS: Check GlobalProtect VPN sessions for entity',
+          'paloalto-cortex',
+          'get_globalprotect_sessions',
+          { entities: intent.parsed_entities },
+          ['session', 'identity']
+        ));
+      }
+    }
+
     return steps;
   }
 
@@ -522,6 +747,63 @@ export class InvestigationPlanner {
         { entities: intent.parsed_entities, time_range: intent.scope.time_range },
         ['identity', 'application', 'data_asset']
       ));
+    }
+
+    // Charlotte AI: Attack chain analysis with AI-powered threat assessment
+    if (sources.some(s => s.includes('charlotte'))) {
+      steps.push(this.createStep('step-charlotte-threat',
+        'Charlotte AI: Assess threat actor TTPs and map to attack chain phases',
+        'charlotte-ai',
+        'threat_assess',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection']
+      ));
+
+      steps.push(this.createStep('step-charlotte-summary',
+        'Charlotte AI: Generate NL attack chain narrative with progression analysis',
+        'charlotte-ai',
+        'investigate_summary',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host', 'identity']
+      ));
+    }
+
+    // Palo Alto: Network-layer attack chain evidence
+    if (sources.some(s => s.includes('paloalto'))) {
+      steps.push(this.createStep('step-paloalto-xql-chain',
+        'Palo Alto Cortex: XQL query for attack chain artifacts in Extended Data Lake',
+        'paloalto-cortex',
+        'execute_xql',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection', 'host', 'network_indicator']
+      ));
+
+      steps.push(this.createStep('step-paloalto-threat-logs',
+        'PAN-OS: Threat log timeline for attack chain progression evidence',
+        'paloalto-cortex',
+        'get_threat_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'detection']
+      ));
+
+      steps.push(this.createStep('step-paloalto-traffic',
+        'PAN-OS: Traffic log analysis for lateral movement and C2 communication patterns',
+        'paloalto-cortex',
+        'get_traffic_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'session']
+      ));
+
+      // WildFire for any hash IOCs in the attack chain
+      if (intent.parsed_entities.some(e => e.type === 'hash')) {
+        steps.push(this.createStep('step-paloalto-wildfire',
+          'PAN-OS: WildFire malware verdicts for file hashes in attack chain',
+          'paloalto-cortex',
+          'wildfire_verdict',
+          { indicators: intent.parsed_entities.filter(e => e.type === 'hash') },
+          ['network_indicator']
+        ));
+      }
     }
 
     return steps;
@@ -566,6 +848,54 @@ export class InvestigationPlanner {
       ));
     }
 
+    // Charlotte AI: Blast radius exposure and identity risk assessment
+    if (sources.some(s => s.includes('charlotte'))) {
+      steps.push(this.createStep('step-charlotte-exposure',
+        'Charlotte AI: Analyze external exposure and attack surface for compromised entities',
+        'charlotte-ai',
+        'exposure_analysis',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['host', 'network_indicator']
+      ));
+
+      if (intent.parsed_entities.some(e => e.type === 'username' || e.type === 'email')) {
+        steps.push(this.createStep('step-charlotte-identity-risk',
+          'Charlotte AI: Assess identity compromise risk for affected users',
+          'charlotte-ai',
+          'identity_risk_assess',
+          { entities: intent.parsed_entities },
+          ['identity']
+        ));
+      }
+    }
+
+    // Palo Alto: Blast radius from network perspective
+    if (sources.some(s => s.includes('paloalto'))) {
+      steps.push(this.createStep('step-paloalto-traffic',
+        'PAN-OS: Map all network connections from compromised hosts to identify blast radius',
+        'paloalto-cortex',
+        'get_traffic_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'session', 'host']
+      ));
+
+      steps.push(this.createStep('step-paloalto-gp',
+        'PAN-OS: Check GlobalProtect VPN sessions from compromised users (remote access blast radius)',
+        'paloalto-cortex',
+        'get_globalprotect_sessions',
+        { entities: intent.parsed_entities },
+        ['session', 'identity']
+      ));
+
+      steps.push(this.createStep('step-paloalto-compliance',
+        'Palo Alto Cortex: Check compliance posture of affected assets',
+        'paloalto-cortex',
+        'get_compliance',
+        { entities: intent.parsed_entities },
+        ['host']
+      ));
+    }
+
     return steps;
   }
 
@@ -601,6 +931,49 @@ export class InvestigationPlanner {
         'ngsiem_firewall',
         { entities: intent.parsed_entities, time_range: intent.scope.time_range },
         ['network_indicator', 'session']
+      ));
+    }
+
+    // Charlotte AI: AI-powered behavioral baseline comparison
+    if (sources.some(s => s.includes('charlotte'))) {
+      if (intent.parsed_entities.some(e => e.type === 'username' || e.type === 'email')) {
+        steps.push(this.createStep('step-charlotte-identity-baseline',
+          'Charlotte AI: Compare identity behavior against AI-modeled baseline',
+          'charlotte-ai',
+          'identity_risk_assess',
+          { entities: intent.parsed_entities },
+          ['identity']
+        ));
+      }
+
+      if (intent.parsed_entities.some(e => e.type === 'hostname' || e.type === 'ip')) {
+        steps.push(this.createStep('step-charlotte-exposure-baseline',
+          'Charlotte AI: Analyze host exposure changes vs baseline',
+          'charlotte-ai',
+          'exposure_analysis',
+          { entities: intent.parsed_entities },
+          ['host', 'network_indicator']
+        ));
+      }
+    }
+
+    // Palo Alto: Network traffic baseline from firewall
+    if (sources.some(s => s.includes('paloalto'))) {
+      steps.push(this.createStep('step-paloalto-traffic-baseline',
+        'PAN-OS: Establish traffic baseline from firewall logs for comparison',
+        'paloalto-cortex',
+        'get_traffic_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'session']
+      ));
+
+      // URL access baseline
+      steps.push(this.createStep('step-paloalto-url-baseline',
+        'PAN-OS: Compare URL access patterns against baseline from URL filtering logs',
+        'paloalto-cortex',
+        'get_url_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator']
       ));
     }
 
@@ -646,6 +1019,58 @@ export class InvestigationPlanner {
         'ngsiem_threat_intel',
         { entities: intent.parsed_entities, time_range: intent.scope.time_range },
         ['network_indicator', 'detection']
+      ));
+    }
+
+    // Palo Alto: IOC sweep across Cortex XDL + PAN-OS threat/URL logs + WildFire
+    if (sources.some(s => s.includes('paloalto'))) {
+      steps.push(this.createStep('step-paloalto-ioc-sweep',
+        'Palo Alto Cortex: Sweep IOCs across Extended Data Lake (XDL)',
+        'paloalto-cortex',
+        'sweep_indicators',
+        { indicators: iocs, time_range: intent.scope.time_range },
+        ['network_indicator', 'detection', 'host']
+      ));
+
+      steps.push(this.createStep('step-paloalto-threat-logs-ioc',
+        'PAN-OS: Search threat logs (IPS/AV/anti-spyware) for IOC hits',
+        'paloalto-cortex',
+        'get_threat_logs',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['network_indicator', 'detection']
+      ));
+
+      // URL log sweep for domain IOCs
+      if (iocs.some(i => i.type === 'domain')) {
+        steps.push(this.createStep('step-paloalto-url-ioc',
+          'PAN-OS: Search URL filtering logs for domain IOCs',
+          'paloalto-cortex',
+          'get_url_logs',
+          { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+          ['network_indicator']
+        ));
+      }
+
+      // WildFire verdicts for hash IOCs
+      if (iocs.some(i => i.type === 'hash')) {
+        steps.push(this.createStep('step-paloalto-wildfire-ioc',
+          'PAN-OS: Get WildFire malware analysis verdicts for hash IOCs',
+          'paloalto-cortex',
+          'wildfire_verdict',
+          { indicators: iocs.filter(i => i.type === 'hash') },
+          ['network_indicator']
+        ));
+      }
+    }
+
+    // Charlotte AI: AI-powered IOC context and threat assessment
+    if (sources.some(s => s.includes('charlotte'))) {
+      steps.push(this.createStep('step-charlotte-ioc-assess',
+        'Charlotte AI: AI-powered threat assessment for swept IOCs',
+        'charlotte-ai',
+        'threat_assess',
+        { entities: intent.parsed_entities, time_range: intent.scope.time_range },
+        ['detection']
       ));
     }
 

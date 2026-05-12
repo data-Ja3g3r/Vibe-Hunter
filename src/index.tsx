@@ -31,6 +31,8 @@ import { OktaConnector } from './connectors/okta-connector';
 import { KQLConnector } from './connectors/kql-connector';
 import { DatabricksConnector, RestAPIConnector } from './connectors/other-connectors';
 import { NGSIEMConnector, CQLQueryBuilder } from './connectors/ngsiem-connector';
+import { CharlotteAIConnector } from './connectors/charlotte-connector';
+import { PaloAltoConnector } from './connectors/paloalto-connector';
 
 // Models
 import type { InvestigationPlan, InvestigationExecution, StepResult, HuntExplanation } from './models/investigation';
@@ -53,12 +55,16 @@ const okta = new OktaConnector();
 const kql = new KQLConnector();
 const databricks = new DatabricksConnector();
 const ngsiem = new NGSIEMConnector();
+const charlotteAI = new CharlotteAIConnector();
+const paloalto = new PaloAltoConnector();
 
 registry.register(falcon.registration);
 registry.register(okta.registration);
 registry.register(kql.registration);
 registry.register(databricks.registration);
 registry.register(ngsiem.registration);
+registry.register(charlotteAI.registration);
+registry.register(paloalto.registration);
 
 // Example: Register a custom REST API connector (e.g., Threat Intel)
 const threatIntel = new RestAPIConnector({
@@ -200,6 +206,8 @@ app.post('/api/tools/hunt_execute', async (c) => {
       'databricks-mcp': databricks,
       'threat-intel-api': threatIntel,
       'falcon-ngsiem': ngsiem,
+      'charlotte-ai': charlotteAI,
+      'paloalto-cortex': paloalto,
     };
 
     // Execute parallel groups

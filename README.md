@@ -3,7 +3,7 @@
 ## Project Overview
 - **Name**: Vibe Hunter - Enterprise Internal Hunting MCP
 - **Goal**: Multi-framework security investigation engine that orchestrates across multiple data sources, performs cross-source correlation, risk assessment, and kill chain analysis using 6 security frameworks
-- **Status**: Active Development (v3.0)
+- **Status**: Active Development (v3.1)
 
 ## URLs
 - **Dashboard**: http://localhost:3000
@@ -13,15 +13,71 @@
 
 ### Core Investigation Engine
 - **hunt_plan** - NL query to deterministic investigation plan (intent parse, entity extraction, source selection, step generation)
-- **hunt_execute** - Orchestrated execution across Falcon, Okta, KQL, Databricks, NGSIEM, REST APIs with auto kill chain analysis
+- **hunt_execute** - Orchestrated execution across Falcon, Charlotte AI, Palo Alto, Okta, KQL, Databricks, NGSIEM, REST APIs with auto kill chain analysis
 - **hunt_explain** - Full explainable narrative with reasoning steps, evidence chain, data gaps, recommendations
 - **mcp_discover** - Dynamic source discovery with health monitoring, circuit breakers, capability matrix
 - **source_select** - Intelligent source selection by entity type, latency, health
 - **entity_context** - Cross-source entity enrichment
 - **ngsiem_hunt** - CQL query builder for Falcon NGSIEM third-party log search
 
-### Falcon NGSIEM Integration (NEW)
-The MCP now integrates with CrowdStrike Falcon Next-Gen SIEM (LogScale) to search third-party logs ingested into NGSIEM. This is critical because many organizations ingest all their third-party security data into Falcon NGSIEM.
+### CrowdStrike Charlotte AI Integration (NEW v3.1)
+Charlotte AI is CrowdStrike's generative AI-powered SOC analyst, modeled as a separate logical source due to distinct latency/cost characteristics (LLM inference) and independently controllable cost governance.
+
+#### Charlotte AI Operations (7)
+| Operation | Description | Use Case |
+|-----------|-------------|----------|
+| `triage_alert` | AI-powered alert triage with contextual analysis | Alert triage, threat hunt |
+| `investigate_summary` | NL investigation summary from collected evidence | Incident investigation, threat hunt |
+| `threat_assess` | Threat actor TTP analysis and campaign attribution | Attack chain, IOC sweep |
+| `remediation_guide` | Context-aware step-by-step remediation guidance | Incident response |
+| `identity_risk_assess` | Identity compromise likelihood assessment | Entity enrichment, blast radius |
+| `exposure_analysis` | External exposure and attack surface assessment | Blast radius, baseline comparison |
+| `ask_charlotte` | Freeform AI-powered security Q&A | General investigation |
+
+#### Charlotte AI Characteristics
+- **Transport**: stdio://falcon-mcp (same MCP server, AI layer on top)
+- **Auth**: OAuth2 (FALCON_CLIENT_ID/SECRET)
+- **Rate Limit**: 30 req/min (lower than raw FQL due to LLM cost)
+- **Timeout**: 60000ms (higher latency for AI inference)
+- **Cost**: $0.008/call + $0.003/1k tokens, 2000 free calls/month
+- **Cache TTL**: 600s (longer caching for AI-generated responses)
+
+### Palo Alto Networks Integration (NEW v3.1)
+Dual-mode connector supporting both Cortex XSIAM MCP Server and PAN-OS REST API for comprehensive network security coverage.
+
+#### Cortex XSIAM MCP Operations (9)
+| Operation | Description | Data Source |
+|-----------|-------------|-------------|
+| `get_cases` | Retrieve/filter XSIAM cases | Cortex XDL |
+| `update_case` | Update case status/assignment | Cortex XDL |
+| `get_incidents` | Get XSIAM incidents with details | Cortex XDL |
+| `execute_xql` | Run XQL queries on Extended Data Lake | Cortex XDL |
+| `get_assets` | Query XSIAM asset inventory | Cortex XDL |
+| `get_endpoints` | Get endpoint details and security posture | Cortex XDL |
+| `get_alerts` | Retrieve XSIAM alerts | Cortex XDL |
+| `get_compliance` | Check compliance posture of assets | Cortex XDL |
+| `sweep_indicators` | Sweep IOCs across Extended Data Lake | Cortex XDL |
+
+#### PAN-OS REST API Operations (6)
+| Operation | Description | Data Source |
+|-----------|-------------|-------------|
+| `search_firewall_rules` | Search security policies by name/zone | PAN-OS API |
+| `get_threat_logs` | IPS/AV/anti-spyware threat logs | PAN-OS API |
+| `get_traffic_logs` | Network traffic logs with session info | PAN-OS API |
+| `get_url_logs` | URL filtering/categorization logs | PAN-OS API |
+| `wildfire_verdict` | WildFire malware analysis verdicts | PAN-OS API |
+| `get_globalprotect_sessions` | VPN session data for remote users | PAN-OS API |
+
+#### Palo Alto Characteristics
+- **Cortex Transport**: stdio://cortex-mcp-server
+- **PAN-OS API**: https://api-{fqdn}.xdr.us.paloaltonetworks.com
+- **Auth**: API Key (PAN_API_KEY) + Cortex Advanced Security Key (CORTEX_API_KEY + CORTEX_KEY_ID)
+- **Rate Limit**: 60 req/min
+- **Cost**: $0.002/call, 15000 free calls/month
+- **Cache TTL**: 120s
+
+### Falcon NGSIEM Integration
+The MCP integrates with CrowdStrike Falcon Next-Gen SIEM (LogScale) to search third-party logs ingested into NGSIEM. This is critical because many organizations ingest all their third-party security data into Falcon NGSIEM.
 
 #### Third-Party Log Sources Searchable via NGSIEM
 - **Firewall**: Palo Alto Networks, Fortinet FortiGate, Checkpoint
@@ -47,7 +103,7 @@ The MCP now integrates with CrowdStrike Falcon Next-Gen SIEM (LogScale) to searc
 | `ngsiem_full_hunt` | All of the above in parallel | Comprehensive hunt |
 
 #### How It Works
-1. **Investigation Planner** generates NGSIEM steps alongside Falcon FQL, Okta, KQL, and Databricks steps for all 8 investigation types
+1. **Investigation Planner** generates NGSIEM, Charlotte AI, and Palo Alto steps alongside Falcon FQL, Okta, KQL, and Databricks steps for all 8 investigation types
 2. **CQL Query Builder** translates investigation parameters into CrowdStrike Query Language (CQL) queries
 3. **In production**: Each CQL query is sent to `falcon-mcp`'s `search_ngsiem` tool via MCP protocol
 4. **NGSIEMConnector** normalizes results into canonical SecurityEntity format
@@ -113,7 +169,7 @@ Enterprise cost management for multi-source security operations.
 
 - **Usage Tracking**: Per-source, per-operation, per-user, per-investigation token/API call/cost tracking
 - **Budget Management**: Create budgets with soft (warn) or hard (block) enforcement, daily/weekly/monthly periods
-- **Default Source Cost Configs**: Pre-configured pricing for falcon-mcp, okta-mcp, azure-kql-mcp, ngsiem-connector, databricks-mcp, rest-api-generic
+- **Default Source Cost Configs**: Pre-configured pricing for falcon-mcp, okta-mcp, azure-kql-mcp, ngsiem-connector, databricks-mcp, rest-api-generic, charlotte-ai, paloalto-cortex
 - **Anomaly Detection**: Daily cost spikes (2+ std deviations), excessive retry detection, per-source anomalies
 - **Optimization Suggestions**: Caching recommendations, deduplication opportunities, source switching, rate limiting
 - **Cost Reporting**: 30-day trend reports with daily breakdown, by-source/by-user/by-operation views
@@ -135,7 +191,7 @@ Enterprise cost management for multi-source security operations.
 ### Investigation Pipeline
 - NL intent parsing with entity extraction (IP, hostname, email, username, hash, MITRE technique, CVE, domain)
 - 8 investigation types: alert triage, threat hunt, incident investigation, entity enrichment, attack chain analysis, blast radius, baseline comparison, IOC sweep
-- **NGSIEM steps auto-generated for all 8 investigation types**
+- **NGSIEM, Charlotte AI, and Palo Alto steps auto-generated for all 8 investigation types**
 - Parallel execution groups with dependency DAG
 - Cross-source entity correlation (dedup, fingerprint, link by hostname/FQDN/IP/UPN)
 - Temporal chain analysis with 1-hour sliding windows
@@ -143,8 +199,10 @@ Enterprise cost management for multi-source security operations.
 - 7-factor weighted risk scoring
 - Blast radius estimation (isolated → organization-wide)
 
-### Data Connectors (6 Sources)
+### Data Connectors (8 Sources)
 - **CrowdStrike Falcon MCP** (FQL) - Host detections, identity enrichment, threat intel
+- **CrowdStrike Charlotte AI** (LLM) - AI-powered triage, investigation summaries, threat assessment, remediation, identity risk, exposure analysis
+- **Palo Alto Networks** (Cortex XSIAM + PAN-OS) - Cases, incidents, XQL, assets, alerts, compliance, firewall rules, threat/traffic/URL logs, WildFire, GlobalProtect
 - **CrowdStrike Falcon NGSIEM** (CQL) - Third-party log search across firewall, DNS, proxy, cloud, identity, network
 - **Okta MCP** - Identity sessions, authentication logs, MFA status
 - **Azure KQL MCP** - KQL query execution, schema discovery
@@ -223,7 +281,7 @@ NL Query → Intent Parse → Plan → Parallel Exec → Correlate
          → Risk Score → Kill Chain Analysis → Explain → Report
 
 6 Frameworks: ATT&CK + ATLAS + D3FEND + Kill Chain + CAPEC + NIST CSF
-6 Connectors: Falcon FQL + Falcon NGSIEM + Okta + KQL + Databricks + REST APIs
+8 Connectors: Falcon FQL + Charlotte AI + Palo Alto (Cortex+PAN-OS) + NGSIEM + Okta + KQL + Databricks + REST APIs
 3 Engines: Correlation + Risk + Explanation
 3 Detection Engines: Engineering + Tuning + Recommendation
 1 Kill Chain Engine with multi-framework overlay
@@ -231,36 +289,43 @@ NL Query → Intent Parse → Plan → Parallel Exec → Correlate
 1 Cost/Token Governance Layer
 
 Data Flow:
-  ┌──────────────┐    ┌──────────────────┐    ┌──────────────┐
-  │ Falcon MCP   │    │ Falcon NGSIEM    │    │ Okta MCP     │
-  │ (FQL API)    │    │ (CQL LogScale)   │    │ (REST/stdio) │
-  └──────┬───────┘    └────────┬─────────┘    └──────┬───────┘
-         │                     │                      │
-         └──────────┬──────────┴──────────────┬───────┘
-                    │                         │
-              ┌─────▼─────┐            ┌──────▼──────┐
-              │ KQL MCP   │            │ Databricks  │
-              │ (Sentinel) │            │ MCP         │
-              └─────┬─────┘            └──────┬──────┘
-                    │                         │
-                    └────────────┬─────────────┘
-                                │
-                    ┌───────────▼───────────┐
-                    │  Enterprise Hunting   │
-                    │  MCP Orchestrator     │
-                    │  (Plan → Execute →    │
-                    │   Correlate → Risk)   │
-                    └───────────────────────┘
+  ┌──────────────┐  ┌──────────────────┐  ┌──────────────┐  ┌──────────────────┐
+  │ Falcon MCP   │  │ Charlotte AI     │  │ Falcon NGSIEM│  │ Palo Alto        │
+  │ (FQL API)    │  │ (LLM Analyst)    │  │ (CQL/LogScale│  │ (Cortex+PAN-OS)  │
+  └──────┬───────┘  └────────┬─────────┘  └──────┬───────┘  └────────┬─────────┘
+         │                   │                    │                   │
+         └────────┬──────────┴────────────┬───────┴───────────┬───────┘
+                  │                       │                   │
+            ┌─────▼─────┐          ┌──────▼──────┐     ┌──────▼──────┐
+            │ Okta MCP  │          │ KQL MCP     │     │ Databricks  │
+            │ (Identity)│          │ (Sentinel)  │     │ MCP         │
+            └─────┬─────┘          └──────┬──────┘     └──────┬──────┘
+                  │                       │                   │
+                  └───────────────┬───────┴───────────────────┘
+                                  │
+                      ┌───────────▼───────────┐
+                      │  Enterprise Hunting   │
+                      │  MCP Orchestrator     │
+                      │  (Plan → Execute →    │
+                      │   Correlate → Risk)   │
+                      └───────────────────────┘
 ```
 
 ## Credential Setup
 
 ### Required Environment Variables
 ```bash
-# Falcon (CrowdStrike) — for both FQL API and NGSIEM
+# Falcon (CrowdStrike) — for FQL API, NGSIEM, and Charlotte AI
 FALCON_CLIENT_ID=your-crowdstrike-client-id
 FALCON_CLIENT_SECRET=your-crowdstrike-client-secret
 FALCON_BASE_URL=https://api.us-2.crowdstrike.com  # US-1, US-2, EU-1
+
+# Palo Alto Networks
+PAN_API_KEY=your-pan-os-api-key
+PAN_FIREWALL_URL=https://firewall.company.com
+CORTEX_API_KEY=your-cortex-xsiam-api-key
+CORTEX_KEY_ID=your-cortex-key-id
+CORTEX_FQDN=your-tenant.xdr.us.paloaltonetworks.com
 
 # Okta
 OKTA_ORG_URL=https://your-org.okta.com
@@ -286,6 +351,7 @@ THREAT_INTEL_TOKEN=your-ti-api-token
 | Source | Install | Command |
 |--------|---------|---------|
 | Falcon MCP | `pip install falcon-mcp` or `uv tool install falcon-mcp` | `falcon-mcp --modules detections,incidents,hosts,intel,ngsiem` |
+| Cortex XSIAM MCP | `npx @paloaltonetworks/cortex-xsiam-mcp-server` | Requires CORTEX_API_KEY, CORTEX_KEY_ID, CORTEX_FQDN |
 | Okta MCP | `git clone https://github.com/okta/okta-mcp-server && cd okta-mcp-server && uv sync` | `python -m okta_mcp_server` |
 | KQL MCP | Built-in TypeScript connector | Uses Azure SDK |
 | Databricks | Direct REST API calls | `https://workspace.cloud.databricks.com/api/2.0` |
@@ -310,7 +376,7 @@ THREAT_INTEL_TOKEN=your-ti-api-token
 }
 ```
 
-### Available MCP Tools (12 tools)
+### Available MCP Tools (14 tools)
 1. `hunt_plan` — NL query → investigation plan
 2. `hunt_execute` — Execute plan across all connectors
 3. `hunt_explain` — Generate explainable narrative
@@ -323,11 +389,14 @@ THREAT_INTEL_TOKEN=your-ti-api-token
 10. `detection_tuning` — FP management: analyze_fps, apply, rollback, report, stats, severity_check
 11. `detection_recommendations` — Coverage analysis: coverage_report, top_gaps, tactic_recommendations, stats
 12. `cost_governance` — Cost management: stats, report, budgets, check_budget, usage
+13. `charlotte_ai` — CrowdStrike Charlotte AI: triage_alert, investigate_summary, threat_assess, remediation_guide, identity_risk_assess, exposure_analysis, ask_charlotte
+14. `paloalto_cortex` — Palo Alto Networks: get_cases, update_case, get_incidents, execute_xql, get_assets, get_endpoints, get_alerts, get_compliance, sweep_indicators, search_firewall_rules, get_threat_logs, get_traffic_logs, get_url_logs, wildfire_verdict, get_globalprotect_sessions
 
 ## Pending / Not Yet Started
 - Production MCP-to-MCP stdio integration (stub connectors → real calls)
 - Databricks connector full implementation (stub ready)
-- Additional REST API connectors
+- Charlotte AI AgentWorks integration (agentic workflows)
+- Palo Alto Cortex XSOAR playbook integration
 - Separate reasoning layer for converting NL to deterministic investigation plans
 - Cross-source entity reconciliation rules
 - SOC-ready hardening (rate limiting, auth)

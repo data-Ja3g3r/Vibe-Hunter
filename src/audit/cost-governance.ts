@@ -105,6 +105,30 @@ const DEFAULT_SOURCE_COSTS: Record<string, SourceCostConfig> = {
     cache_ttl_seconds: 0,
     cache_hit_cost: 0,
   },
+  'charlotte-ai': {
+    source_id: 'charlotte-ai',
+    pricing_model: 'per_call',
+    cost_per_api_call: 0.008,
+    cost_per_1k_tokens: 0.003,
+    cost_per_gb: 0.02,
+    free_calls_per_month: 2000,
+    free_tokens_per_month: 500000,
+    cache_enabled: true,
+    cache_ttl_seconds: 600,
+    cache_hit_cost: 0,
+  },
+  'paloalto-cortex': {
+    source_id: 'paloalto-cortex',
+    pricing_model: 'per_call',
+    cost_per_api_call: 0.002,
+    cost_per_1k_tokens: 0,
+    cost_per_gb: 0.015,
+    free_calls_per_month: 15000,
+    free_tokens_per_month: 0,
+    cache_enabled: true,
+    cache_ttl_seconds: 120,
+    cache_hit_cost: 0,
+  },
 };
 
 // ─── Cost/Token Governance Engine ───────────────────────────────
