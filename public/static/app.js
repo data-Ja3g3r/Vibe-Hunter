@@ -10,6 +10,13 @@ let matrixData = null;
 let selectedFrameworkLayers = { mitre_attack: true, cyber_kill_chain: true, mitre_d3fend: true, mitre_atlas: false, capec: false, nist_csf: true };
 let activeSubTab = 'killchain-viz';
 let atlasMatrixData = null;
+let detectionSubTab = 'engineering';
+let detEngRules = [];
+let detCoverageReport = null;
+let detTuningStats = null;
+let govStats = null;
+let govReport = null;
+let govBudgets = [];
 
 // ─── Initialize ──────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
@@ -60,6 +67,12 @@ function renderApp() {
         <button onclick="switchTab('architecture')" id="tab-architecture" class="pb-3 px-1 text-sm font-medium text-slate-400 hover:text-white whitespace-nowrap">
           <i class="fas fa-sitemap mr-2"></i>Architecture
         </button>
+        <button onclick="switchTab('detection')" id="tab-detection" class="pb-3 px-1 text-sm font-medium text-slate-400 hover:text-white whitespace-nowrap">
+          <i class="fas fa-shield-virus mr-2"></i>Detection Eng
+        </button>
+        <button onclick="switchTab('governance')" id="tab-governance" class="pb-3 px-1 text-sm font-medium text-slate-400 hover:text-white whitespace-nowrap">
+          <i class="fas fa-coins mr-2"></i>Governance
+        </button>
         <button onclick="switchTab('audit')" id="tab-audit" class="pb-3 px-1 text-sm font-medium text-slate-400 hover:text-white whitespace-nowrap">
           <i class="fas fa-scroll mr-2"></i>Audit
         </button>
@@ -89,6 +102,8 @@ function renderTabContent() {
     case 'sources': el.innerHTML = renderSourcesTab(); loadSources(); break;
     case 'tools': el.innerHTML = renderToolsTab(); break;
     case 'architecture': el.innerHTML = renderArchitectureTab(); break;
+    case 'detection': el.innerHTML = renderDetectionTab(); initDetectionTab(); break;
+    case 'governance': el.innerHTML = renderGovernanceTab(); initGovernanceTab(); break;
     case 'audit': el.innerHTML = renderAuditTab(); break;
   }
 }
@@ -1613,6 +1628,936 @@ Data Flow:
       </div>
     </div>
   </div>`;
+}
+
+// ─── Detection Engineering Tab ───────────────────────────────
+function renderDetectionTab() {
+  return `
+    <div id="detection-content">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-semibold"><i class="fas fa-shield-virus text-cyan-400 mr-2"></i>Detection Engineering</h3>
+      </div>
+      <div class="flex gap-3 mb-6 border-b border-slate-700 pb-3">
+        <button onclick="switchDetSubTab('engineering')" id="det-sub-engineering" class="text-sm px-3 py-1.5 rounded-lg font-medium ${detectionSubTab === 'engineering' ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'}">
+          <i class="fas fa-code mr-1"></i>Rule Engineering
+        </button>
+        <button onclick="switchDetSubTab('tuning')" id="det-sub-tuning" class="text-sm px-3 py-1.5 rounded-lg font-medium ${detectionSubTab === 'tuning' ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'}">
+          <i class="fas fa-sliders mr-1"></i>Tuning
+        </button>
+        <button onclick="switchDetSubTab('recommendations')" id="det-sub-recommendations" class="text-sm px-3 py-1.5 rounded-lg font-medium ${detectionSubTab === 'recommendations' ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'}">
+          <i class="fas fa-lightbulb mr-1"></i>Recommendations
+        </button>
+      </div>
+      <div id="det-sub-content"></div>
+    </div>`;
+}
+
+function switchDetSubTab(sub) {
+  detectionSubTab = sub;
+  ['engineering','tuning','recommendations'].forEach(s => {
+    const b = document.getElementById('det-sub-' + s);
+    if (b) b.className = 'text-sm px-3 py-1.5 rounded-lg font-medium ' + (s === sub ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white');
+  });
+  renderDetSubContent();
+}
+
+function initDetectionTab() { renderDetSubContent(); }
+
+function renderDetSubContent() {
+  const el = document.getElementById('det-sub-content');
+  if (!el) return;
+  switch (detectionSubTab) {
+    case 'engineering': el.innerHTML = renderEngineeringPanel(); loadEngineeringStats(); break;
+    case 'tuning': el.innerHTML = renderTuningPanel(); loadTuningData(); break;
+    case 'recommendations': el.innerHTML = renderRecommendationsPanel(); loadCoverageData(); break;
+  }
+}
+
+// ─── Engineering Sub-Panel ──────────────────────────────────
+function renderEngineeringPanel() {
+  return `
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-1">
+        <div class="card glow-cyan">
+          <h4 class="text-sm font-semibold text-cyan-400 mb-3"><i class="fas fa-plus-circle mr-1"></i>Create Rule from Technique</h4>
+          <div class="space-y-3">
+            <input id="det-technique-id" type="text" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white" placeholder="Technique ID (e.g., T1003, T1059.001)">
+            <select id="det-language" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white">
+              <option value="cql">CQL (CrowdStrike LogScale)</option>
+              <option value="kql">KQL (Azure Sentinel)</option>
+              <option value="sigma">Sigma</option>
+              <option value="splunk_spl">Splunk SPL</option>
+              <option value="eql">EQL (Elastic)</option>
+              <option value="yara">YARA</option>
+            </select>
+            <input id="det-rule-name" type="text" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white" placeholder="Rule name (optional, auto-generated)">
+            <button onclick="createRuleFromTechnique()" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">
+              <i class="fas fa-magic mr-1"></i>Generate Detection Rule
+            </button>
+          </div>
+        </div>
+        <div class="card mt-4">
+          <h4 class="text-sm font-semibold text-cyan-400 mb-3"><i class="fas fa-bolt mr-1"></i>Generate by Tactic</h4>
+          <select id="det-tactic" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white mb-3">
+            <option value="credential_access">Credential Access</option>
+            <option value="lateral_movement">Lateral Movement</option>
+            <option value="execution">Execution</option>
+            <option value="defense_evasion">Defense Evasion</option>
+            <option value="exfiltration">Exfiltration</option>
+            <option value="impact">Impact</option>
+            <option value="persistence">Persistence</option>
+            <option value="privilege_escalation">Privilege Escalation</option>
+          </select>
+          <button onclick="generateTacticRules()" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">
+            <i class="fas fa-layer-group mr-1"></i>Generate All Rules for Tactic
+          </button>
+        </div>
+        <div id="det-eng-stats" class="card mt-4">
+          <h4 class="text-sm font-semibold text-slate-400 mb-2"><i class="fas fa-chart-bar mr-1"></i>Engineering Stats</h4>
+          <div class="text-xs text-slate-500">Loading...</div>
+        </div>
+      </div>
+      <div class="lg:col-span-2">
+        <div id="det-eng-result" class="card min-h-[400px]">
+          <div class="flex items-center justify-center h-64 text-slate-500">
+            <div class="text-center">
+              <i class="fas fa-code text-4xl mb-3 text-slate-600"></i>
+              <p>Create a detection rule from a MITRE technique or tactic</p>
+              <p class="text-xs mt-2">Auto-generates CQL/KQL queries with test cases, required fields, and lifecycle management</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function loadEngineeringStats() {
+  try {
+    const res = await axios.get(API + '/api/detection/engineering/stats');
+    const s = res.data.stats;
+    document.getElementById('det-eng-stats').innerHTML = `
+      <h4 class="text-sm font-semibold text-slate-400 mb-2"><i class="fas fa-chart-bar mr-1"></i>Engineering Stats</h4>
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div class="bg-slate-800/60 rounded p-2"><span class="text-slate-400">Total Rules</span><div class="text-lg font-bold text-white">${s.total_rules}</div></div>
+        <div class="bg-slate-800/60 rounded p-2"><span class="text-slate-400">Deployed</span><div class="text-lg font-bold text-green-400">${s.deployed_rules}</div></div>
+        <div class="bg-slate-800/60 rounded p-2"><span class="text-slate-400">Test Cases</span><div class="text-lg font-bold text-blue-400">${s.total_test_cases}</div></div>
+        <div class="bg-slate-800/60 rounded p-2"><span class="text-slate-400">Avg Confidence</span><div class="text-lg font-bold text-amber-400">${s.avg_confidence}%</div></div>
+      </div>
+      ${Object.keys(s.by_status).length > 0 ? `<div class="mt-3"><span class="text-xs text-slate-500">By Status:</span><div class="flex flex-wrap gap-1 mt-1">${Object.entries(s.by_status).map(([k,v]) => `<span class="badge bg-slate-700 text-xs">${k}: ${v}</span>`).join('')}</div></div>` : ''}
+      ${Object.keys(s.by_language).length > 0 ? `<div class="mt-2"><span class="text-xs text-slate-500">By Language:</span><div class="flex flex-wrap gap-1 mt-1">${Object.entries(s.by_language).map(([k,v]) => `<span class="badge bg-slate-700 text-xs">${k}: ${v}</span>`).join('')}</div></div>` : ''}`;
+  } catch (e) { console.error(e); }
+}
+
+async function createRuleFromTechnique() {
+  const technique_id = document.getElementById('det-technique-id').value.trim();
+  if (!technique_id) return;
+  const language = document.getElementById('det-language').value;
+  const name = document.getElementById('det-rule-name').value.trim();
+  const el = document.getElementById('det-eng-result');
+  el.innerHTML = '<div class="flex items-center justify-center h-64"><i class="fas fa-spinner fa-spin text-3xl text-cyan-400 mb-3"></i></div>';
+  try {
+    const payload = { technique_id, language };
+    if (name) payload.name = name;
+    const res = await axios.post(API + '/api/detection/rules/from-technique', payload);
+    const r = res.data.rule;
+    renderRuleDetail(r, el);
+    loadEngineeringStats();
+  } catch (e) {
+    el.innerHTML = `<div class="bg-red-900/20 border border-red-800 rounded-lg p-4"><h4 class="text-red-400 font-semibold"><i class="fas fa-exclamation-triangle mr-2"></i>Error</h4><p class="text-sm text-red-300 mt-2">${e.response?.data?.error || e.message}</p></div>`;
+  }
+}
+
+async function generateTacticRules() {
+  const tactic = document.getElementById('det-tactic').value;
+  const language = document.getElementById('det-language').value;
+  const el = document.getElementById('det-eng-result');
+  el.innerHTML = '<div class="flex items-center justify-center h-64"><i class="fas fa-spinner fa-spin text-3xl text-cyan-400 mb-3"></i></div>';
+  try {
+    const res = await axios.post(API + '/api/detection/generate-tactic', { tactic, language });
+    const rules = res.data.rules;
+    el.innerHTML = `
+      <div class="flex items-center justify-between mb-4">
+        <h4 class="text-cyan-400 font-semibold"><i class="fas fa-layer-group mr-2"></i>Generated ${rules.length} Rules for ${tactic.replace(/_/g,' ').replace(/\b\w/g,l=>l.toUpperCase())}</h4>
+      </div>
+      <div class="space-y-3">${rules.map(r => `
+        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-4 hover:border-cyan-700 transition cursor-pointer" onclick="expandRuleInline('${r.rule_id}')">
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold text-sm text-white">${escHtml(r.name)}</span>
+              <span class="badge bg-slate-700 text-xs">${r.language}</span>
+              ${renderStatusBadge(r.status)}
+              ${renderSeverityBadge(r.severity)}
+            </div>
+            <span class="text-xs text-slate-500">${r.mitre_technique}</span>
+          </div>
+          <p class="text-xs text-slate-400 mb-2">${escHtml(r.description || '')}</p>
+          <div class="flex gap-2">
+            <button onclick="event.stopPropagation(); validateRule('${r.rule_id}')" class="text-xs bg-blue-600/20 text-blue-400 border border-blue-800 rounded px-2 py-1 hover:bg-blue-600/40 transition">
+              <i class="fas fa-check-circle mr-1"></i>Validate
+            </button>
+            <button onclick="event.stopPropagation(); runRuleTests('${r.rule_id}')" class="text-xs bg-green-600/20 text-green-400 border border-green-800 rounded px-2 py-1 hover:bg-green-600/40 transition">
+              <i class="fas fa-vial mr-1"></i>Run Tests
+            </button>
+            <button onclick="event.stopPropagation(); promoteRule('${r.rule_id}', 'testing')" class="text-xs bg-amber-600/20 text-amber-400 border border-amber-800 rounded px-2 py-1 hover:bg-amber-600/40 transition">
+              <i class="fas fa-arrow-right mr-1"></i>Promote
+            </button>
+          </div>
+          <div id="rule-expand-${r.rule_id}" class="hidden mt-3"></div>
+        </div>
+      `).join('')}</div>`;
+    loadEngineeringStats();
+  } catch (e) {
+    el.innerHTML = `<div class="bg-red-900/20 border border-red-800 rounded-lg p-4"><p class="text-red-300 text-sm">${e.response?.data?.error || e.message}</p></div>`;
+  }
+}
+
+function renderRuleDetail(r, el) {
+  el.innerHTML = `
+    <div>
+      <div class="flex items-center justify-between mb-4">
+        <h4 class="text-cyan-400 font-semibold"><i class="fas fa-file-code mr-2"></i>${escHtml(r.name)}</h4>
+        <div class="flex items-center gap-2">
+          ${renderStatusBadge(r.status)}
+          ${renderSeverityBadge(r.severity)}
+          <span class="badge bg-slate-700 text-xs">${r.language}</span>
+        </div>
+      </div>
+      <p class="text-xs text-slate-400 mb-4">${escHtml(r.description || '')}</p>
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+        <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-xs text-slate-400 block">Technique</span><span class="text-sm font-bold text-white">${r.mitre_technique || 'N/A'}</span></div>
+        <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-xs text-slate-400 block">Tactic</span><span class="text-sm font-bold text-white">${(r.mitre_tactic || 'N/A').replace(/_/g,' ')}</span></div>
+        <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-xs text-slate-400 block">Confidence</span><span class="text-sm font-bold text-amber-400">${r.confidence}%</span></div>
+        <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-xs text-slate-400 block">Version</span><span class="text-sm font-bold text-blue-400">v${r.query_version}</span></div>
+      </div>
+      <div class="mb-4">
+        <h5 class="text-xs font-semibold text-slate-300 mb-2"><i class="fas fa-terminal mr-1"></i>Detection Query (${r.language.toUpperCase()})</h5>
+        <pre class="bg-slate-950 border border-slate-700 rounded-lg p-3 text-xs text-green-400 overflow-x-auto max-h-64 overflow-y-auto"><code>${escHtml(r.query)}</code></pre>
+      </div>
+      ${r.required_fields && r.required_fields.length > 0 ? `
+      <div class="mb-4">
+        <h5 class="text-xs font-semibold text-slate-300 mb-2"><i class="fas fa-database mr-1"></i>Required Fields</h5>
+        <div class="flex flex-wrap gap-1">${r.required_fields.map(f => `<span class="bg-slate-800 text-cyan-300 text-xs px-2 py-0.5 rounded">${escHtml(f)}</span>`).join('')}</div>
+      </div>` : ''}
+      ${r.required_data_sources && r.required_data_sources.length > 0 ? `
+      <div class="mb-4">
+        <h5 class="text-xs font-semibold text-slate-300 mb-2"><i class="fas fa-plug mr-1"></i>Required Data Sources</h5>
+        <div class="flex flex-wrap gap-1">${r.required_data_sources.map(s => `<span class="bg-slate-800 text-purple-300 text-xs px-2 py-0.5 rounded">${escHtml(s)}</span>`).join('')}</div>
+      </div>` : ''}
+      ${r.platform && r.platform.length > 0 ? `
+      <div class="mb-4">
+        <h5 class="text-xs font-semibold text-slate-300 mb-2"><i class="fas fa-desktop mr-1"></i>Platforms</h5>
+        <div class="flex flex-wrap gap-1">${r.platform.map(p => `<span class="bg-slate-800 text-emerald-300 text-xs px-2 py-0.5 rounded">${escHtml(p)}</span>`).join('')}</div>
+      </div>` : ''}
+      ${r.tags && r.tags.length > 0 ? `
+      <div class="mb-4">
+        <h5 class="text-xs font-semibold text-slate-300 mb-2"><i class="fas fa-tags mr-1"></i>Tags</h5>
+        <div class="flex flex-wrap gap-1">${r.tags.map(t => `<span class="bg-slate-800 text-slate-300 text-xs px-2 py-0.5 rounded">${escHtml(t)}</span>`).join('')}</div>
+      </div>` : ''}
+      <div class="flex gap-2 mt-4 pt-4 border-t border-slate-700">
+        <button onclick="validateRule('${r.rule_id}')" class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-2 px-3 rounded-lg transition">
+          <i class="fas fa-check-circle mr-1"></i>Validate
+        </button>
+        <button onclick="runRuleTests('${r.rule_id}')" class="bg-green-600 hover:bg-green-500 text-white text-xs font-medium py-2 px-3 rounded-lg transition">
+          <i class="fas fa-vial mr-1"></i>Run Tests
+        </button>
+        <button onclick="checkDeployReady('${r.rule_id}')" class="bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium py-2 px-3 rounded-lg transition">
+          <i class="fas fa-rocket mr-1"></i>Deploy Check
+        </button>
+        <button onclick="promoteRule('${r.rule_id}', 'testing')" class="bg-purple-600 hover:bg-purple-500 text-white text-xs font-medium py-2 px-3 rounded-lg transition">
+          <i class="fas fa-arrow-right mr-1"></i>Promote to Testing
+        </button>
+      </div>
+      <div id="rule-action-result" class="mt-4"></div>
+    </div>`;
+}
+
+async function expandRuleInline(ruleId) {
+  const el = document.getElementById('rule-expand-' + ruleId);
+  if (!el) return;
+  if (!el.classList.contains('hidden')) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  try {
+    const res = await axios.get(API + '/api/detection/rules/' + ruleId);
+    const r = res.data.rule;
+    el.innerHTML = `
+      <div class="bg-slate-950 border border-slate-600 rounded-lg p-3">
+        <h5 class="text-xs font-semibold text-slate-300 mb-2">Detection Query (${r.language.toUpperCase()})</h5>
+        <pre class="text-xs text-green-400 overflow-x-auto max-h-40 overflow-y-auto"><code>${escHtml(r.query)}</code></pre>
+        ${r.required_fields ? `<div class="mt-2 flex flex-wrap gap-1">${r.required_fields.map(f => `<span class="bg-slate-800 text-cyan-300 text-xs px-1.5 py-0.5 rounded">${escHtml(f)}</span>`).join('')}</div>` : ''}
+      </div>`;
+  } catch (e) { el.innerHTML = `<p class="text-xs text-red-400">${e.message}</p>`; }
+}
+
+async function validateRule(ruleId) {
+  const el = document.getElementById('rule-action-result') || document.getElementById('rule-expand-' + ruleId);
+  if (!el) return;
+  el.innerHTML = '<div class="flex items-center gap-2 text-xs text-cyan-400"><i class="fas fa-spinner fa-spin"></i> Validating...</div>';
+  try {
+    const res = await axios.post(API + '/api/detection/rules/' + ruleId + '/validate');
+    const v = res.data.validation;
+    el.innerHTML = `
+      <div class="bg-slate-800/80 border ${v.is_valid ? 'border-green-700' : 'border-red-700'} rounded-lg p-3 mt-2">
+        <div class="flex items-center gap-2 mb-2">
+          <i class="fas ${v.is_valid ? 'fa-check-circle text-green-400' : 'fa-times-circle text-red-400'}"></i>
+          <span class="text-sm font-semibold ${v.is_valid ? 'text-green-400' : 'text-red-400'}">${v.is_valid ? 'Valid' : 'Invalid'}</span>
+          <span class="text-xs text-slate-400">Score: ${v.validation_score}/100</span>
+        </div>
+        ${v.errors.length > 0 ? `<div class="mb-2"><span class="text-xs text-red-400">Errors:</span><ul class="list-disc ml-4 text-xs text-red-300">${v.errors.map(e => `<li>${escHtml(e)}</li>`).join('')}</ul></div>` : ''}
+        ${v.warnings.length > 0 ? `<div class="mb-2"><span class="text-xs text-amber-400">Warnings:</span><ul class="list-disc ml-4 text-xs text-amber-300">${v.warnings.map(w => `<li>${escHtml(w)}</li>`).join('')}</ul></div>` : ''}
+        ${v.suggestions.length > 0 ? `<div><span class="text-xs text-blue-400">Suggestions:</span><ul class="list-disc ml-4 text-xs text-blue-300">${v.suggestions.map(s => `<li>${escHtml(s)}</li>`).join('')}</ul></div>` : ''}
+      </div>`;
+  } catch (e) { el.innerHTML = `<p class="text-xs text-red-400 mt-2">${e.response?.data?.error || e.message}</p>`; }
+}
+
+async function runRuleTests(ruleId) {
+  const el = document.getElementById('rule-action-result') || document.getElementById('rule-expand-' + ruleId);
+  if (!el) return;
+  el.innerHTML = '<div class="flex items-center gap-2 text-xs text-cyan-400"><i class="fas fa-spinner fa-spin"></i> Running tests...</div>';
+  try {
+    const res = await axios.post(API + '/api/detection/rules/' + ruleId + '/run-tests');
+    const r = res.data.results;
+    el.innerHTML = `
+      <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-3 mt-2">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-sm font-semibold text-white"><i class="fas fa-vial mr-1 text-green-400"></i>Test Results</span>
+          <span class="text-xs text-slate-400">${r.passed}/${r.total} passed</span>
+        </div>
+        <div class="w-full bg-slate-900 rounded-full h-2 mb-3">
+          <div class="h-2 rounded-full ${r.pass_rate >= 80 ? 'bg-green-500' : r.pass_rate >= 50 ? 'bg-amber-500' : 'bg-red-500'}" style="width: ${r.pass_rate}%"></div>
+        </div>
+        ${r.results && r.results.length > 0 ? `<div class="space-y-1">${r.results.map(t => `
+          <div class="flex items-center gap-2 text-xs">
+            <i class="fas ${t.passed ? 'fa-check text-green-400' : 'fa-times text-red-400'}"></i>
+            <span class="${t.passed ? 'text-slate-300' : 'text-red-300'}">${escHtml(t.test_name)}</span>
+            <span class="text-slate-500 ml-auto">${t.execution_time_ms}ms</span>
+          </div>`).join('')}</div>` : '<p class="text-xs text-slate-500">No test cases defined yet.</p>'}
+      </div>`;
+  } catch (e) { el.innerHTML = `<p class="text-xs text-red-400 mt-2">${e.response?.data?.error || e.message}</p>`; }
+}
+
+async function checkDeployReady(ruleId) {
+  const el = document.getElementById('rule-action-result');
+  if (!el) return;
+  el.innerHTML = '<div class="flex items-center gap-2 text-xs text-cyan-400"><i class="fas fa-spinner fa-spin"></i> Checking deployment readiness...</div>';
+  try {
+    const res = await axios.post(API + '/api/detection/rules/' + ruleId + '/deploy-check');
+    const d = res.data.validation;
+    el.innerHTML = `
+      <div class="bg-slate-800/80 border ${d.ready_for_deployment ? 'border-green-700' : 'border-amber-700'} rounded-lg p-3 mt-2">
+        <div class="flex items-center gap-2 mb-2">
+          <i class="fas ${d.ready_for_deployment ? 'fa-rocket text-green-400' : 'fa-exclamation-triangle text-amber-400'}"></i>
+          <span class="text-sm font-semibold ${d.ready_for_deployment ? 'text-green-400' : 'text-amber-400'}">${d.ready_for_deployment ? 'Ready for Deployment' : 'Not Ready'}</span>
+        </div>
+        ${d.blockers.length > 0 ? `<div class="mb-2"><span class="text-xs text-red-400">Blockers:</span><ul class="list-disc ml-4 text-xs text-red-300">${d.blockers.map(b => `<li>${escHtml(b)}</li>`).join('')}</ul></div>` : ''}
+        ${d.recommendations.length > 0 ? `<div><span class="text-xs text-blue-400">Recommendations:</span><ul class="list-disc ml-4 text-xs text-blue-300">${d.recommendations.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul></div>` : ''}
+      </div>`;
+  } catch (e) { el.innerHTML = `<p class="text-xs text-red-400 mt-2">${e.response?.data?.error || e.message}</p>`; }
+}
+
+async function promoteRule(ruleId, newStatus) {
+  try {
+    await axios.post(API + '/api/detection/rules/' + ruleId + '/status', { status: newStatus });
+    loadEngineeringStats();
+    if (detectionSubTab === 'engineering') renderDetSubContent();
+  } catch (e) { console.error(e); }
+}
+
+// ─── Tuning Sub-Panel ───────────────────────────────────────
+function renderTuningPanel() {
+  return `
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-1">
+        <div class="card glow-cyan">
+          <h4 class="text-sm font-semibold text-cyan-400 mb-3"><i class="fas fa-sliders mr-1"></i>Analyze False Positives</h4>
+          <input id="tuning-rule-id" type="text" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white mb-3" placeholder="Rule ID to analyze">
+          <textarea id="tuning-fp-examples" rows="4" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-3 text-sm text-white resize-none mb-3" placeholder="Paste false positive examples (JSON array)&#10;[{&quot;event_data&quot;:{&quot;UserName&quot;:&quot;svc_backup&quot;,&quot;ProcessName&quot;:&quot;backup.exe&quot;},&quot;category&quot;:&quot;known_good_process&quot;,&quot;description&quot;:&quot;Backup service&quot;}]"></textarea>
+          <button onclick="analyzeFPs()" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">
+            <i class="fas fa-search mr-1"></i>Analyze & Recommend
+          </button>
+        </div>
+        <div class="card mt-4">
+          <h4 class="text-sm font-semibold text-cyan-400 mb-3"><i class="fas fa-ban mr-1"></i>Add Exclusion</h4>
+          <input id="excl-rule-id" type="text" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white mb-2" placeholder="Rule ID">
+          <input id="excl-field" type="text" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white mb-2" placeholder="Field (e.g., UserName)">
+          <input id="excl-pattern" type="text" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white mb-2" placeholder="Pattern (e.g., svc_*)">
+          <select id="excl-scope" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white mb-2">
+            <option value="global">Global</option>
+            <option value="per_host">Per Host</option>
+            <option value="per_user">Per User</option>
+            <option value="per_source">Per Source</option>
+            <option value="time_based">Time Based</option>
+          </select>
+          <input id="excl-ttl" type="number" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white mb-3" placeholder="TTL in hours (default: 720)" value="720">
+          <button onclick="addExclusion()" class="w-full bg-amber-600 hover:bg-amber-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">
+            <i class="fas fa-plus mr-1"></i>Add Exclusion
+          </button>
+        </div>
+        <div id="tuning-stats-panel" class="card mt-4">
+          <h4 class="text-sm font-semibold text-slate-400 mb-2"><i class="fas fa-chart-pie mr-1"></i>Tuning Stats</h4>
+          <div class="text-xs text-slate-500">Loading...</div>
+        </div>
+      </div>
+      <div class="lg:col-span-2">
+        <div id="tuning-result" class="card min-h-[400px]">
+          <div class="flex items-center justify-center h-64 text-slate-500">
+            <div class="text-center">
+              <i class="fas fa-sliders text-4xl mb-3 text-slate-600"></i>
+              <p>Analyze false positives for a detection rule</p>
+              <p class="text-xs mt-2">Get tuning recommendations, exclusion suggestions, severity/threshold adjustments, and rollback support</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function loadTuningData() {
+  try {
+    const res = await axios.get(API + '/api/detection/tuning/stats');
+    const s = res.data.stats;
+    detTuningStats = s;
+    document.getElementById('tuning-stats-panel').innerHTML = `
+      <h4 class="text-sm font-semibold text-slate-400 mb-2"><i class="fas fa-chart-pie mr-1"></i>Tuning Stats</h4>
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div class="bg-slate-800/60 rounded p-2"><span class="text-slate-400">Tracked Rules</span><div class="text-lg font-bold text-white">${s.total_rules}</div></div>
+        <div class="bg-slate-800/60 rounded p-2"><span class="text-slate-400">Active Exclusions</span><div class="text-lg font-bold text-amber-400">${s.active_exclusions}</div></div>
+        <div class="bg-slate-800/60 rounded p-2"><span class="text-slate-400">Tuning Actions</span><div class="text-lg font-bold text-blue-400">${s.total_tuning_actions}</div></div>
+        <div class="bg-slate-800/60 rounded p-2"><span class="text-slate-400">Needs Attention</span><div class="text-lg font-bold text-red-400">${s.rules_needing_attention}</div></div>
+      </div>
+      <div class="mt-3 space-y-1">
+        <div class="flex justify-between text-xs"><span class="text-slate-400">Avg FP Rate</span><span class="text-white">${(s.avg_false_positive_rate * 100).toFixed(1)}%</span></div>
+        <div class="flex justify-between text-xs"><span class="text-slate-400">Avg TP Rate</span><span class="text-white">${(s.avg_true_positive_rate * 100).toFixed(1)}%</span></div>
+      </div>`;
+  } catch (e) { console.error(e); }
+}
+
+async function analyzeFPs() {
+  const ruleId = document.getElementById('tuning-rule-id').value.trim();
+  if (!ruleId) return;
+  let fpExamples = [];
+  const fpText = document.getElementById('tuning-fp-examples').value.trim();
+  if (fpText) {
+    try { fpExamples = JSON.parse(fpText); } catch (e) {
+      document.getElementById('tuning-result').innerHTML = '<div class="bg-red-900/20 border border-red-800 rounded-lg p-4"><p class="text-red-300 text-sm">Invalid JSON for FP examples. Must be a JSON array.</p></div>';
+      return;
+    }
+  }
+  const el = document.getElementById('tuning-result');
+  el.innerHTML = '<div class="flex items-center justify-center h-64"><i class="fas fa-spinner fa-spin text-3xl text-cyan-400"></i></div>';
+  try {
+    const res = await axios.post(API + '/api/detection/tuning/analyze', { rule_id: ruleId, false_positive_examples: fpExamples });
+    const a = res.data.analysis;
+    el.innerHTML = `
+      <div>
+        <div class="flex items-center justify-between mb-4">
+          <h4 class="text-cyan-400 font-semibold"><i class="fas fa-search mr-2"></i>FP Analysis: ${escHtml(ruleId)}</h4>
+          <span class="text-xs text-slate-400">${a.total_fps_analyzed} FPs analyzed</span>
+        </div>
+        <div class="grid grid-cols-3 gap-3 mb-4">
+          <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-xs text-slate-400 block">FP Rate</span><span class="text-lg font-bold text-red-400">${(a.current_fp_rate * 100).toFixed(1)}%</span></div>
+          <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-xs text-slate-400 block">TP Rate</span><span class="text-lg font-bold text-green-400">${(a.current_tp_rate * 100).toFixed(1)}%</span></div>
+          <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-xs text-slate-400 block">FPs Analyzed</span><span class="text-lg font-bold text-white">${a.total_fps_analyzed}</span></div>
+        </div>
+        ${a.recommendations && a.recommendations.length > 0 ? `
+        <div class="mb-4">
+          <h5 class="text-xs font-semibold text-amber-400 mb-2"><i class="fas fa-lightbulb mr-1"></i>Tuning Recommendations</h5>
+          <div class="space-y-2">${a.recommendations.map(rec => `
+            <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-3">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-sm font-semibold text-white">${escHtml(rec.description)}</span>
+                <div class="flex gap-1">
+                  ${renderSeverityBadge(rec.priority)}
+                  <span class="badge bg-slate-700 text-xs">${rec.type}</span>
+                </div>
+              </div>
+              <p class="text-xs text-slate-400 mb-2">${escHtml(rec.rationale)}</p>
+              ${rec.query_modification ? `<pre class="bg-slate-950 rounded p-2 text-xs text-green-400 overflow-x-auto">${escHtml(rec.query_modification)}</pre>` : ''}
+              <div class="flex gap-2 mt-2">
+                <button onclick="applyTuning('${ruleId}', '${rec.type}')" class="text-xs bg-cyan-600/20 text-cyan-400 border border-cyan-800 rounded px-2 py-1 hover:bg-cyan-600/40 transition">
+                  <i class="fas fa-check mr-1"></i>Apply
+                </button>
+              </div>
+            </div>`).join('')}</div>
+        </div>` : ''}
+        ${a.by_category && Object.keys(a.by_category).length > 0 ? `
+        <div class="mb-4">
+          <h5 class="text-xs font-semibold text-slate-300 mb-2"><i class="fas fa-tags mr-1"></i>FP Categories</h5>
+          <div class="flex flex-wrap gap-2">${Object.entries(a.by_category).map(([cat, count]) => `
+            <span class="bg-slate-800 text-slate-300 text-xs px-2 py-1 rounded">${escHtml(cat)}: ${count}</span>`).join('')}</div>
+        </div>` : ''}
+      </div>`;
+    loadTuningData();
+  } catch (e) {
+    el.innerHTML = `<div class="bg-red-900/20 border border-red-800 rounded-lg p-4"><p class="text-red-300 text-sm">${e.response?.data?.error || e.message}</p></div>`;
+  }
+}
+
+async function applyTuning(ruleId, tuningType) {
+  try {
+    await axios.post(API + '/api/detection/tuning/apply', { rule_id: ruleId, tuning_type: tuningType, description: 'Applied from UI: ' + tuningType });
+    loadTuningData();
+  } catch (e) { console.error(e); }
+}
+
+async function addExclusion() {
+  const ruleId = document.getElementById('excl-rule-id').value.trim();
+  const field = document.getElementById('excl-field').value.trim();
+  const pattern = document.getElementById('excl-pattern').value.trim();
+  const scope = document.getElementById('excl-scope').value;
+  const ttl = parseInt(document.getElementById('excl-ttl').value) || 720;
+  if (!ruleId || !field || !pattern) return;
+  try {
+    const res = await axios.post(API + '/api/detection/tuning/exclusion', {
+      rule_id: ruleId, field, pattern, scope: { type: scope }, ttl_hours: ttl, reason: 'Added from UI'
+    });
+    const el = document.getElementById('tuning-result');
+    el.innerHTML = `
+      <div class="bg-green-900/20 border border-green-800 rounded-lg p-4">
+        <h4 class="text-green-400 font-semibold"><i class="fas fa-check-circle mr-2"></i>Exclusion Added</h4>
+        <p class="text-sm text-green-300 mt-2">Exclusion for ${escHtml(field)} = ${escHtml(pattern)} on rule ${escHtml(ruleId)} (scope: ${scope}, TTL: ${ttl}h)</p>
+        <p class="text-xs text-slate-400 mt-1">ID: ${res.data.exclusion?.exclusion_id || 'N/A'}</p>
+      </div>`;
+    loadTuningData();
+  } catch (e) {
+    document.getElementById('tuning-result').innerHTML = `<div class="bg-red-900/20 border border-red-800 rounded-lg p-4"><p class="text-red-300 text-sm">${e.response?.data?.error || e.message}</p></div>`;
+  }
+}
+
+// ─── Recommendations Sub-Panel ──────────────────────────────
+function renderRecommendationsPanel() {
+  return `
+    <div>
+      <div id="rec-coverage" class="mb-6">
+        <div class="flex items-center justify-center h-32"><i class="fas fa-spinner fa-spin text-cyan-400 mr-2"></i>Loading coverage report...</div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div id="rec-top-gaps" class="card">
+          <h4 class="text-sm font-semibold text-amber-400 mb-3"><i class="fas fa-exclamation-triangle mr-1"></i>Top Priority Gaps</h4>
+          <div class="text-xs text-slate-500">Loading...</div>
+        </div>
+        <div class="card">
+          <h4 class="text-sm font-semibold text-cyan-400 mb-3"><i class="fas fa-search mr-1"></i>Tactic Drill-Down</h4>
+          <select id="rec-tactic-select" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white mb-3" onchange="loadTacticRecommendations()">
+            <option value="">Select a tactic...</option>
+            <option value="reconnaissance">Reconnaissance</option>
+            <option value="resource_development">Resource Development</option>
+            <option value="initial_access">Initial Access</option>
+            <option value="execution">Execution</option>
+            <option value="persistence">Persistence</option>
+            <option value="privilege_escalation">Privilege Escalation</option>
+            <option value="defense_evasion">Defense Evasion</option>
+            <option value="credential_access">Credential Access</option>
+            <option value="discovery">Discovery</option>
+            <option value="lateral_movement">Lateral Movement</option>
+            <option value="collection">Collection</option>
+            <option value="exfiltration">Exfiltration</option>
+            <option value="impact">Impact</option>
+          </select>
+          <div id="rec-tactic-detail" class="text-xs text-slate-500">Select a tactic to view detailed recommendations</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function loadCoverageData() {
+  try {
+    const [covRes, gapRes] = await Promise.all([
+      axios.get(API + '/api/detection/recommendations/coverage'),
+      axios.get(API + '/api/detection/recommendations/gaps?limit=10')
+    ]);
+    detCoverageReport = covRes.data.report;
+    renderCoverageReport(detCoverageReport);
+    renderTopGaps(gapRes.data.gaps);
+  } catch (e) { console.error(e); }
+}
+
+function renderCoverageReport(rpt) {
+  const el = document.getElementById('rec-coverage');
+  if (!el) return;
+  const coverPct = rpt.overall_coverage_percent;
+  const barColor = coverPct >= 60 ? 'bg-green-500' : coverPct >= 30 ? 'bg-amber-500' : 'bg-red-500';
+  el.innerHTML = `
+    <div class="card">
+      <div class="flex items-center justify-between mb-4">
+        <h4 class="text-lg font-semibold text-cyan-400"><i class="fas fa-bullseye mr-2"></i>MITRE ATT&CK Coverage Report</h4>
+        <span class="text-xs text-slate-400">${rpt.total_techniques_assessed} techniques assessed</span>
+      </div>
+      <div class="grid grid-cols-4 gap-3 mb-4">
+        <div class="bg-slate-800/60 rounded p-3 text-center"><span class="text-xs text-slate-400 block">Overall Coverage</span><span class="text-2xl font-bold ${coverPct >= 60 ? 'text-green-400' : coverPct >= 30 ? 'text-amber-400' : 'text-red-400'}">${coverPct.toFixed(1)}%</span></div>
+        <div class="bg-slate-800/60 rounded p-3 text-center"><span class="text-xs text-slate-400 block">Covered</span><span class="text-2xl font-bold text-green-400">${rpt.covered_techniques}</span></div>
+        <div class="bg-slate-800/60 rounded p-3 text-center"><span class="text-xs text-slate-400 block">Partial</span><span class="text-2xl font-bold text-amber-400">${rpt.partially_covered}</span></div>
+        <div class="bg-slate-800/60 rounded p-3 text-center"><span class="text-xs text-slate-400 block">Uncovered</span><span class="text-2xl font-bold text-red-400">${rpt.uncovered_techniques}</span></div>
+      </div>
+      <div class="w-full bg-slate-900 rounded-full h-3 mb-4">
+        <div class="h-3 rounded-full ${barColor} transition-all" style="width: ${coverPct}%"></div>
+      </div>
+      ${rpt.tactic_coverage && rpt.tactic_coverage.length > 0 ? `
+      <div>
+        <h5 class="text-xs font-semibold text-slate-300 mb-3">Coverage by Tactic</h5>
+        <div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
+          ${rpt.tactic_coverage.map(t => {
+            const tPct = t.coverage_percent;
+            const tColor = tPct >= 60 ? 'text-green-400' : tPct >= 30 ? 'text-amber-400' : 'text-red-400';
+            const tBar = tPct >= 60 ? 'bg-green-500' : tPct >= 30 ? 'bg-amber-500' : 'bg-red-500';
+            return `
+            <div class="bg-slate-800/60 rounded-lg p-2">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-xs text-white font-medium truncate" title="${escHtml(t.tactic_name)}">${escHtml(t.tactic_name)}</span>
+                <span class="text-xs font-bold ${tColor}">${tPct.toFixed(0)}%</span>
+              </div>
+              <div class="w-full bg-slate-900 rounded-full h-1.5">
+                <div class="h-1.5 rounded-full ${tBar}" style="width: ${tPct}%"></div>
+              </div>
+              <div class="text-xs text-slate-500 mt-1">${t.covered}/${t.total_techniques} covered</div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>` : ''}
+    </div>`;
+}
+
+function renderTopGaps(gaps) {
+  const el = document.getElementById('rec-top-gaps');
+  if (!el) return;
+  el.innerHTML = `
+    <h4 class="text-sm font-semibold text-amber-400 mb-3"><i class="fas fa-exclamation-triangle mr-1"></i>Top Priority Gaps</h4>
+    ${gaps.length === 0 ? '<p class="text-xs text-slate-500">No coverage gaps found. Full coverage!</p>' : `
+    <div class="space-y-2">${gaps.map((g, i) => `
+      <div class="bg-slate-800/60 border border-slate-700 rounded-lg p-3 hover:border-amber-700 transition cursor-pointer" onclick="toggleGapDetail('gap-${i}')">
+        <div class="flex items-center justify-between mb-1">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold text-amber-400">#${i+1}</span>
+            <span class="text-sm font-semibold text-white">${escHtml(g.technique_name)}</span>
+          </div>
+          <span class="badge bg-slate-700 text-xs">${g.mitre_technique}</span>
+        </div>
+        <div class="flex items-center gap-2 text-xs mb-1">
+          <span class="text-slate-400">Tactic:</span><span class="text-white">${(g.mitre_tactic || '').replace(/_/g,' ')}</span>
+          ${renderSeverityBadge(g.threat_relevance)}
+        </div>
+        ${g.threat_actors_using && g.threat_actors_using.length > 0 ? `<div class="flex flex-wrap gap-1 mt-1">${g.threat_actors_using.map(a => `<span class="bg-red-900/40 text-red-300 text-xs px-1.5 py-0.5 rounded">${escHtml(a)}</span>`).join('')}</div>` : ''}
+        <div id="gap-${i}" class="hidden mt-3 pt-3 border-t border-slate-700">
+          ${g.recommended_detection ? `
+          <div>
+            <h6 class="text-xs font-semibold text-cyan-400 mb-1">Recommended Detection</h6>
+            <p class="text-xs text-slate-300 mb-2">${escHtml(g.recommended_detection.detection_approach || '')}</p>
+            ${g.recommended_detection.suggested_query_template ? `<pre class="bg-slate-950 rounded p-2 text-xs text-green-400 overflow-x-auto max-h-32 overflow-y-auto">${escHtml(g.recommended_detection.suggested_query_template)}</pre>` : ''}
+          </div>` : ''}
+        </div>
+      </div>`).join('')}</div>`}`;
+}
+
+function toggleGapDetail(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.toggle('hidden');
+}
+
+async function loadTacticRecommendations() {
+  const tactic = document.getElementById('rec-tactic-select').value;
+  const el = document.getElementById('rec-tactic-detail');
+  if (!tactic || !el) return;
+  el.innerHTML = '<div class="flex items-center gap-2 text-xs text-cyan-400"><i class="fas fa-spinner fa-spin"></i> Loading...</div>';
+  try {
+    const res = await axios.get(API + '/api/detection/recommendations/tactic/' + tactic);
+    const recs = res.data.recommendations;
+    el.innerHTML = recs.length === 0 ? '<p class="text-xs text-slate-500">No recommendations for this tactic.</p>' : `
+      <div class="space-y-2">${recs.map(r => `
+        <div class="bg-slate-800/60 border border-slate-700 rounded-lg p-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-white">${escHtml(r.name)}</span>
+            <span class="text-xs text-slate-400">${r.suggested_language}</span>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">${escHtml(r.description || '')}</p>
+          ${r.estimated_fp_rate ? `<span class="text-xs text-slate-500">FP Rate: ${r.estimated_fp_rate} | Detection: ${r.estimated_detection_rate}%</span>` : ''}
+        </div>`).join('')}
+    </div>`;
+  } catch (e) { el.innerHTML = `<p class="text-xs text-red-400">${e.message}</p>`; }
+}
+
+// ─── Cost Governance Tab ────────────────────────────────────
+function renderGovernanceTab() {
+  return `
+    <div id="gov-content">
+      <div class="flex items-center justify-between mb-6">
+        <h3 class="text-lg font-semibold"><i class="fas fa-coins text-amber-400 mr-2"></i>Cost & Token Governance</h3>
+        <button onclick="refreshGovernance()" class="bg-slate-700 hover:bg-slate-600 text-white text-xs font-medium py-2 px-3 rounded-lg transition">
+          <i class="fas fa-sync mr-1"></i>Refresh
+        </button>
+      </div>
+      <div id="gov-stats-overview" class="mb-6">
+        <div class="flex items-center justify-center h-24"><i class="fas fa-spinner fa-spin text-amber-400 mr-2"></i>Loading governance data...</div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2">
+          <div id="gov-report-panel" class="card">
+            <h4 class="text-sm font-semibold text-slate-400 mb-2">Cost Report</h4>
+            <div class="text-xs text-slate-500">Loading...</div>
+          </div>
+          <div id="gov-budgets-panel" class="card mt-4">
+            <h4 class="text-sm font-semibold text-slate-400 mb-2">Budgets</h4>
+            <div class="text-xs text-slate-500">Loading...</div>
+          </div>
+        </div>
+        <div>
+          <div class="card glow-cyan">
+            <h4 class="text-sm font-semibold text-cyan-400 mb-3"><i class="fas fa-plus-circle mr-1"></i>Create Budget</h4>
+            <div class="space-y-2">
+              <input id="gov-budget-name" type="text" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white" placeholder="Budget name">
+              <select id="gov-budget-scope" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white">
+                <option value="global">Global</option>
+                <option value="per_source">Per Source</option>
+                <option value="per_user">Per User</option>
+                <option value="per_investigation">Per Investigation</option>
+              </select>
+              <select id="gov-budget-period" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white">
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+              <input id="gov-budget-cost" type="number" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white" placeholder="Max cost (USD)" value="500">
+              <input id="gov-budget-calls" type="number" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white" placeholder="Max API calls" value="10000">
+              <input id="gov-budget-tokens" type="number" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-sm text-white" placeholder="Max tokens" value="5000000">
+              <div class="flex items-center gap-2">
+                <label class="text-xs text-slate-400">Enforcement:</label>
+                <select id="gov-budget-enforce" class="bg-slate-900 border border-slate-600 rounded-lg p-2 text-xs text-white flex-1">
+                  <option value="soft">Soft (warn only)</option>
+                  <option value="hard">Hard (block requests)</option>
+                </select>
+              </div>
+              <button onclick="createBudget()" class="w-full bg-amber-600 hover:bg-amber-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">
+                <i class="fas fa-wallet mr-1"></i>Create Budget
+              </button>
+            </div>
+          </div>
+          <div id="gov-source-costs" class="card mt-4">
+            <h4 class="text-sm font-semibold text-slate-400 mb-2"><i class="fas fa-database mr-1"></i>Source Cost Configs</h4>
+            <div class="text-xs text-slate-500">Loading...</div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function refreshGovernance() { initGovernanceTab(); }
+
+async function initGovernanceTab() {
+  try {
+    const [statsRes, reportRes, budgetsRes, costsRes] = await Promise.all([
+      axios.get(API + '/api/governance/stats'),
+      axios.get(API + '/api/governance/report'),
+      axios.get(API + '/api/governance/budgets'),
+      axios.get(API + '/api/governance/source-costs')
+    ]);
+    govStats = statsRes.data.stats;
+    govReport = reportRes.data.report;
+    govBudgets = budgetsRes.data.budgets || [];
+    renderGovOverview(govStats);
+    renderGovReport(govReport);
+    renderGovBudgets(govBudgets);
+    renderSourceCosts(costsRes.data.costs);
+  } catch (e) { console.error(e); }
+}
+
+function renderGovOverview(s) {
+  const el = document.getElementById('gov-stats-overview');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+      <div class="card py-3 px-4 text-center"><span class="text-xs text-slate-400 block">Total Cost (all-time)</span><span class="text-xl font-bold text-green-400">$${s.total_cost_all_time.toFixed(4)}</span></div>
+      <div class="card py-3 px-4 text-center"><span class="text-xs text-slate-400 block">Cost (24h)</span><span class="text-xl font-bold text-amber-400">$${s.cost_last_24h.toFixed(4)}</span></div>
+      <div class="card py-3 px-4 text-center"><span class="text-xs text-slate-400 block">Cost (7d)</span><span class="text-xl font-bold text-blue-400">$${s.cost_last_7d.toFixed(4)}</span></div>
+      <div class="card py-3 px-4 text-center"><span class="text-xs text-slate-400 block">API Calls (24h)</span><span class="text-xl font-bold text-white">${s.api_calls_last_24h.toLocaleString()}</span></div>
+      <div class="card py-3 px-4 text-center"><span class="text-xs text-slate-400 block">Tokens (24h)</span><span class="text-xl font-bold text-purple-400">${s.tokens_last_24h.toLocaleString()}</span></div>
+      <div class="card py-3 px-4 text-center"><span class="text-xs text-slate-400 block">Cache Hit Rate</span><span class="text-xl font-bold text-cyan-400">${(s.cache_hit_rate * 100).toFixed(1)}%</span></div>
+    </div>
+    <div class="flex gap-3 mt-3">
+      <div class="flex items-center gap-2 text-xs">
+        <span class="text-slate-400">Active Budgets:</span><span class="font-bold text-white">${s.active_budgets}</span>
+      </div>
+      ${s.budgets_warning > 0 ? `<div class="flex items-center gap-1 text-xs text-amber-400"><i class="fas fa-exclamation-triangle"></i>${s.budgets_warning} warning</div>` : ''}
+      ${s.budgets_exceeded > 0 ? `<div class="flex items-center gap-1 text-xs text-red-400"><i class="fas fa-ban"></i>${s.budgets_exceeded} exceeded</div>` : ''}
+      <div class="flex items-center gap-2 text-xs"><span class="text-slate-400">Configured Sources:</span><span class="font-bold text-white">${s.configured_sources}</span></div>
+    </div>`;
+}
+
+function renderGovReport(rpt) {
+  const el = document.getElementById('gov-report-panel');
+  if (!el) return;
+  const hasTrend = rpt.daily_trend && rpt.daily_trend.length > 0;
+  const hasAnomalies = rpt.anomalies && rpt.anomalies.length > 0;
+  const hasOptimizations = rpt.optimization_suggestions && rpt.optimization_suggestions.length > 0;
+  el.innerHTML = `
+    <div class="flex items-center justify-between mb-3">
+      <h4 class="text-sm font-semibold text-cyan-400"><i class="fas fa-chart-line mr-1"></i>Cost Report (30 days)</h4>
+      <span class="text-xs text-slate-500">${new Date(rpt.period.start).toLocaleDateString()} - ${new Date(rpt.period.end).toLocaleDateString()}</span>
+    </div>
+    <div class="grid grid-cols-4 gap-2 mb-4 text-xs">
+      <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-slate-400 block">API Calls</span><span class="font-bold text-white">${rpt.total_api_calls.toLocaleString()}</span></div>
+      <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-slate-400 block">Tokens</span><span class="font-bold text-white">${rpt.total_tokens.toLocaleString()}</span></div>
+      <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-slate-400 block">Cost</span><span class="font-bold text-green-400">$${rpt.total_cost_usd.toFixed(4)}</span></div>
+      <div class="bg-slate-800/60 rounded p-2 text-center"><span class="text-slate-400 block">Investigations</span><span class="font-bold text-white">${rpt.total_investigations}</span></div>
+    </div>
+    ${rpt.by_source && rpt.by_source.length > 0 ? `
+    <div class="mb-4">
+      <h5 class="text-xs font-semibold text-slate-300 mb-2">Cost by Source</h5>
+      <div class="space-y-1">${rpt.by_source.map(s => `
+        <div class="flex items-center justify-between bg-slate-800/40 rounded p-2 text-xs">
+          <span class="text-white font-medium">${escHtml(s.source)}</span>
+          <div class="flex gap-4">
+            <span class="text-slate-400">${s.api_calls} calls</span>
+            <span class="text-green-400">$${s.cost_usd.toFixed(4)}</span>
+          </div>
+        </div>`).join('')}</div>
+    </div>` : ''}
+    ${hasAnomalies ? `
+    <div class="mb-4">
+      <h5 class="text-xs font-semibold text-red-400 mb-2"><i class="fas fa-exclamation-triangle mr-1"></i>Anomalies Detected</h5>
+      <div class="space-y-1">${rpt.anomalies.map(a => `
+        <div class="bg-red-900/20 border border-red-800/50 rounded p-2 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-red-300 font-medium">${escHtml(a.type)}</span>
+            ${renderSeverityBadge(a.severity)}
+          </div>
+          <p class="text-red-200/70 mt-1">${escHtml(a.description)}</p>
+        </div>`).join('')}</div>
+    </div>` : ''}
+    ${hasOptimizations ? `
+    <div>
+      <h5 class="text-xs font-semibold text-emerald-400 mb-2"><i class="fas fa-lightbulb mr-1"></i>Optimization Suggestions</h5>
+      <div class="space-y-1">${rpt.optimization_suggestions.map(o => `
+        <div class="bg-emerald-900/20 border border-emerald-800/50 rounded p-2 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-emerald-300 font-medium">${escHtml(o.type)}</span>
+            <span class="text-emerald-400">Save ~$${(o.estimated_savings_usd || 0).toFixed(2)}/mo</span>
+          </div>
+          <p class="text-emerald-200/70 mt-1">${escHtml(o.description)}</p>
+        </div>`).join('')}</div>
+    </div>` : ''}
+    ${hasTrend ? `
+    <div class="mt-4">
+      <h5 class="text-xs font-semibold text-slate-300 mb-2"><i class="fas fa-chart-area mr-1"></i>Daily Trend (last 7 days)</h5>
+      <div class="overflow-x-auto">
+        <div class="flex gap-1 items-end h-24">${rpt.daily_trend.slice(-7).map(d => {
+          const maxCost = Math.max(...rpt.daily_trend.slice(-7).map(x => x.cost_usd), 0.001);
+          const h = Math.max(4, (d.cost_usd / maxCost) * 80);
+          return `<div class="flex flex-col items-center flex-1">
+            <div class="bg-cyan-500/60 rounded-t w-full" style="height: ${h}px" title="$${d.cost_usd.toFixed(4)} | ${d.api_calls} calls"></div>
+            <span class="text-xs text-slate-500 mt-1">${d.date.slice(5)}</span>
+          </div>`;
+        }).join('')}</div>
+      </div>
+    </div>` : ''}`;
+}
+
+function renderGovBudgets(budgets) {
+  const el = document.getElementById('gov-budgets-panel');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="flex items-center justify-between mb-3">
+      <h4 class="text-sm font-semibold text-amber-400"><i class="fas fa-wallet mr-1"></i>Active Budgets</h4>
+      <span class="text-xs text-slate-400">${budgets.length} total</span>
+    </div>
+    ${budgets.length === 0 ? '<p class="text-xs text-slate-500">No budgets created yet. Create one to start tracking spend limits.</p>' : `
+    <div class="space-y-3">${budgets.map(b => {
+      const costPct = b.max_cost_usd > 0 ? (b.current_cost_usd / b.max_cost_usd * 100) : 0;
+      const callPct = b.max_api_calls > 0 ? (b.current_api_calls / b.max_api_calls * 100) : 0;
+      const tokenPct = b.max_tokens > 0 ? (b.current_tokens / b.max_tokens * 100) : 0;
+      const barCol = (pct) => pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-500' : 'bg-green-500';
+      return `
+      <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-sm font-semibold text-white">${escHtml(b.name)}</span>
+          <div class="flex gap-1">
+            <span class="badge bg-slate-700 text-xs">${b.period}</span>
+            <span class="badge ${b.hard_limit ? 'bg-red-900/40 text-red-400' : 'bg-amber-900/40 text-amber-400'} text-xs">${b.hard_limit ? 'Hard' : 'Soft'}</span>
+            <span class="badge bg-slate-700 text-xs">${b.scope_type}</span>
+          </div>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div>
+            <div class="flex justify-between mb-0.5"><span class="text-slate-400">Cost</span><span class="text-white">$${b.current_cost_usd.toFixed(4)} / $${b.max_cost_usd.toFixed(2)}</span></div>
+            <div class="w-full bg-slate-900 rounded-full h-1.5"><div class="h-1.5 rounded-full ${barCol(costPct)}" style="width: ${Math.min(100, costPct)}%"></div></div>
+          </div>
+          <div>
+            <div class="flex justify-between mb-0.5"><span class="text-slate-400">API Calls</span><span class="text-white">${b.current_api_calls.toLocaleString()} / ${b.max_api_calls.toLocaleString()}</span></div>
+            <div class="w-full bg-slate-900 rounded-full h-1.5"><div class="h-1.5 rounded-full ${barCol(callPct)}" style="width: ${Math.min(100, callPct)}%"></div></div>
+          </div>
+          <div>
+            <div class="flex justify-between mb-0.5"><span class="text-slate-400">Tokens</span><span class="text-white">${b.current_tokens.toLocaleString()} / ${(b.max_tokens || 0).toLocaleString()}</span></div>
+            <div class="w-full bg-slate-900 rounded-full h-1.5"><div class="h-1.5 rounded-full ${barCol(tokenPct)}" style="width: ${Math.min(100, tokenPct)}%"></div></div>
+          </div>
+        </div>
+        <div class="text-xs text-slate-500 mt-2">Period: ${new Date(b.period_start).toLocaleDateString()} - ${new Date(b.period_end).toLocaleDateString()}</div>
+      </div>`;
+    }).join('')}</div>`}`;
+}
+
+function renderSourceCosts(costs) {
+  const el = document.getElementById('gov-source-costs');
+  if (!el) return;
+  el.innerHTML = `
+    <h4 class="text-sm font-semibold text-slate-400 mb-2"><i class="fas fa-database mr-1"></i>Source Cost Configs</h4>
+    <div class="space-y-1">${(costs || []).map(c => `
+      <div class="bg-slate-800/60 rounded p-2 text-xs">
+        <div class="flex items-center justify-between">
+          <span class="text-white font-medium">${escHtml(c.source_id)}</span>
+          <span class="text-slate-400">${c.pricing_model}</span>
+        </div>
+        <div class="flex gap-3 mt-1 text-slate-400">
+          <span>$/call: ${c.cost_per_api_call}</span>
+          <span>$/1k tok: ${c.cost_per_1k_tokens}</span>
+          ${c.cache_enabled ? '<span class="text-green-400"><i class="fas fa-check-circle"></i> Cache</span>' : ''}
+        </div>
+        ${c.free_calls_per_month > 0 ? `<div class="text-slate-500 mt-0.5">Free tier: ${c.free_calls_per_month.toLocaleString()} calls/mo</div>` : ''}
+      </div>`).join('')}
+    </div>`;
+}
+
+async function createBudget() {
+  const name = document.getElementById('gov-budget-name').value.trim();
+  if (!name) return;
+  const scope_type = document.getElementById('gov-budget-scope').value;
+  const period = document.getElementById('gov-budget-period').value;
+  const max_cost_usd = parseFloat(document.getElementById('gov-budget-cost').value) || 500;
+  const max_api_calls = parseInt(document.getElementById('gov-budget-calls').value) || 10000;
+  const max_tokens = parseInt(document.getElementById('gov-budget-tokens').value) || 5000000;
+  const enforcement = document.getElementById('gov-budget-enforce').value;
+  try {
+    await axios.post(API + '/api/governance/budgets', {
+      name, scope_type, period, max_cost_usd, max_api_calls, max_tokens, enforcement
+    });
+    initGovernanceTab();
+  } catch (e) { console.error(e); }
+}
+
+// ─── Helper Renderers ───────────────────────────────────────
+function renderStatusBadge(status) {
+  const colors = {
+    draft: 'bg-slate-600 text-slate-200',
+    testing: 'bg-blue-900/40 text-blue-400',
+    validated: 'bg-purple-900/40 text-purple-400',
+    deployed: 'bg-green-900/40 text-green-400',
+    tuning: 'bg-amber-900/40 text-amber-400',
+    deprecated: 'bg-slate-700 text-slate-400',
+    disabled: 'bg-red-900/40 text-red-400'
+  };
+  return `<span class="badge ${colors[status] || 'bg-slate-700 text-slate-300'} text-xs">${status}</span>`;
+}
+
+function renderSeverityBadge(sev) {
+  const colors = {
+    critical: 'bg-red-900/40 text-red-400',
+    high: 'bg-orange-900/40 text-orange-400',
+    medium: 'bg-amber-900/40 text-amber-400',
+    low: 'bg-blue-900/40 text-blue-400',
+    informational: 'bg-slate-700 text-slate-300'
+  };
+  return `<span class="badge ${colors[sev] || 'bg-slate-700 text-slate-300'} text-xs">${sev || 'unknown'}</span>`;
+}
+
+function escHtml(str) {
+  if (!str) return '';
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 // ─── Audit Tab ───────────────────────────────────────────────

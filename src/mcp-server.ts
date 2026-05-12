@@ -508,6 +508,217 @@ server.tool(
   }
 );
 
+// ─── Tool 9: detection_engineering ────────────────────────────
+
+import { DetectionTuningEngine } from './engines/detection-tuning-engine.js';
+import { DetectionRecommendationEngine } from './engines/detection-recommendation-engine.js';
+import { DetectionEngineeringEngine } from './engines/detection-engineering-engine.js';
+import { CostGovernanceEngine } from './audit/cost-governance.js';
+
+const detTuning = new DetectionTuningEngine();
+const detRecommendation = new DetectionRecommendationEngine();
+const detEngineering = new DetectionEngineeringEngine();
+const costGov = new CostGovernanceEngine();
+
+server.tool(
+  'detection_engineering',
+  'Create, validate, test, and manage detection rules. Full lifecycle management: auto-generate CQL/KQL rules from MITRE ATT&CK techniques, validate syntax, run test cases, and manage deployment status.',
+  {
+    action: z.enum(['create_from_technique', 'validate', 'run_tests', 'list', 'stats', 'generate_tactic']).describe('Engineering action'),
+    technique_id: z.string().optional().describe('MITRE technique ID (e.g., T1059.001) for create_from_technique'),
+    rule_id: z.string().optional().describe('Rule ID for validate/run_tests'),
+    tactic: z.string().optional().describe('Tactic shortName for generate_tactic/list (e.g., lateral_movement)'),
+    language: z.enum(['cql', 'kql', 'sigma', 'fql']).optional().describe('Detection language (default: cql)'),
+  },
+  async ({ action, technique_id, rule_id, tactic, language }) => {
+    let result: any;
+
+    switch (action) {
+      case 'create_from_technique': {
+        if (!technique_id) return { content: [{ type: 'text' as const, text: 'Error: technique_id required' }] };
+        const rule = detEngineering.createRuleFromTechnique(technique_id, 'mcp_user', language || 'cql');
+        if (!rule) return { content: [{ type: 'text' as const, text: `Error: Technique ${technique_id} not found` }] };
+        detTuning.registerRule(rule);
+        detRecommendation.registerExistingRule(rule);
+        result = { action, rule };
+        break;
+      }
+      case 'validate': {
+        if (!rule_id) return { content: [{ type: 'text' as const, text: 'Error: rule_id required' }] };
+        result = { action, validation: detEngineering.validateRule(rule_id) };
+        break;
+      }
+      case 'run_tests': {
+        if (!rule_id) return { content: [{ type: 'text' as const, text: 'Error: rule_id required' }] };
+        const testResult = detEngineering.runTests(rule_id, 'mcp_user');
+        result = { action, test_result: testResult || 'No test cases found' };
+        break;
+      }
+      case 'list': {
+        let rules = detEngineering.getAllRules();
+        if (tactic) rules = rules.filter(r => r.mitre_tactic === tactic);
+        result = { action, count: rules.length, rules: rules.map(r => ({ rule_id: r.rule_id, name: r.name, status: r.status, technique: r.mitre_technique, severity: r.severity })) };
+        break;
+      }
+      case 'generate_tactic': {
+        if (!tactic) return { content: [{ type: 'text' as const, text: 'Error: tactic required' }] };
+        const rules = detEngineering.generateRulesForTactic(tactic, 'mcp_user', language || 'cql');
+        rules.forEach(r => { detTuning.registerRule(r); detRecommendation.registerExistingRule(r); });
+        result = { action, tactic, rules_generated: rules.length, rules: rules.map(r => ({ rule_id: r.rule_id, name: r.name, technique: r.mitre_technique })) };
+        break;
+      }
+      case 'stats': {
+        result = { action, stats: detEngineering.getStats() };
+        break;
+      }
+    }
+
+    return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+  }
+);
+
+// ─── Tool 10: detection_tuning ────────────────────────────────
+
+server.tool(
+  'detection_tuning',
+  'Tune existing detections to reduce false positives. Analyzes FP patterns, recommends scoped exclusions, manages threshold adjustments, tracks tuning history, and supports rollback.',
+  {
+    action: z.enum(['analyze_fps', 'apply', 'rollback', 'report', 'stats', 'severity_check']).describe('Tuning action'),
+    rule_id: z.string().optional().describe('Detection rule ID'),
+    fp_examples: z.array(z.object({
+      example_id: z.string(),
+      timestamp: z.string(),
+      triggered_by: z.record(z.unknown()),
+      reason_fp: z.string(),
+      category: z.string(),
+      frequency: z.enum(['one_time', 'recurring', 'frequent']),
+    })).optional().describe('False positive examples for analysis'),
+    tuning_id: z.string().optional().describe('Tuning record ID for rollback'),
+  },
+  async ({ action, rule_id, fp_examples, tuning_id }) => {
+    let result: any;
+
+    switch (action) {
+      case 'analyze_fps': {
+        if (!rule_id || !fp_examples) return { content: [{ type: 'text' as const, text: 'Error: rule_id and fp_examples required' }] };
+        const recs = detTuning.analyzeFalsePositives(rule_id, fp_examples);
+        result = { action, rule_id, recommendations: recs };
+        break;
+      }
+      case 'report': {
+        if (!rule_id) return { content: [{ type: 'text' as const, text: 'Error: rule_id required' }] };
+        result = { action, report: detTuning.generateTuningReport(rule_id) };
+        break;
+      }
+      case 'rollback': {
+        if (!tuning_id) return { content: [{ type: 'text' as const, text: 'Error: tuning_id required' }] };
+        const success = detTuning.rollbackTuning(tuning_id, 'mcp_user');
+        result = { action, success, message: success ? 'Rolled back' : 'Failed' };
+        break;
+      }
+      case 'severity_check': {
+        if (!rule_id) return { content: [{ type: 'text' as const, text: 'Error: rule_id required' }] };
+        result = { action, recommendation: detTuning.recommendSeverityAdjustment(rule_id) };
+        break;
+      }
+      case 'stats': {
+        result = { action, stats: detTuning.getStats() };
+        break;
+      }
+      default:
+        result = { error: 'Unknown action' };
+    }
+
+    return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+  }
+);
+
+// ─── Tool 11: detection_recommendations ──────────────────────
+
+server.tool(
+  'detection_recommendations',
+  'Assess MITRE ATT&CK detection coverage, identify gaps, and get prioritized recommendations for new detections. Includes maturity assessment and cross-framework defensive mapping.',
+  {
+    action: z.enum(['coverage_report', 'top_gaps', 'tactic_recommendations', 'stats']).describe('Recommendation action'),
+    tactic: z.string().optional().describe('Tactic shortName for tactic_recommendations'),
+    count: z.number().optional().describe('Number of gaps to return (default: 10)'),
+  },
+  async ({ action, tactic, count }) => {
+    let result: any;
+
+    switch (action) {
+      case 'coverage_report': {
+        const report = detRecommendation.assessCoverage();
+        result = {
+          action,
+          overall_coverage_percent: report.overall_coverage_percent,
+          maturity_level: report.maturity_level,
+          total_techniques: report.total_techniques_assessed,
+          covered: report.covered_techniques,
+          partially_covered: report.partially_covered,
+          uncovered: report.uncovered_techniques,
+          tactic_coverage: report.tactic_coverage,
+          top_gaps: report.top_gaps.slice(0, 5).map(g => ({ technique: g.mitre_technique, name: g.technique_name, priority: g.priority_score, relevance: g.threat_relevance })),
+        };
+        break;
+      }
+      case 'top_gaps': {
+        const gaps = detRecommendation.getTopPriorityGaps(count || 10);
+        result = { action, count: gaps.length, gaps: gaps.map(g => ({ technique: g.mitre_technique, name: g.technique_name, tactic: g.mitre_tactic, priority_score: g.priority_score, threat_relevance: g.threat_relevance, effort: g.estimated_effort, detection_approach: g.recommended_detection.detection_approach })) };
+        break;
+      }
+      case 'tactic_recommendations': {
+        if (!tactic) return { content: [{ type: 'text' as const, text: 'Error: tactic required' }] };
+        const recs = detRecommendation.getRecommendationsForTactic(tactic);
+        result = { action, tactic, count: recs.length, recommendations: recs.map(r => ({ name: r.name, language: r.suggested_language, detection_rate: r.estimated_detection_rate, fp_rate: r.estimated_fp_rate })) };
+        break;
+      }
+      case 'stats': {
+        result = { action, stats: detRecommendation.getStats() };
+        break;
+      }
+    }
+
+    return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+  }
+);
+
+// ─── Tool 12: cost_governance ─────────────────────────────────
+
+server.tool(
+  'cost_governance',
+  'Track and govern API costs, token consumption, and usage across all data sources. Manage budgets, detect cost anomalies, get optimization suggestions, and monitor spending.',
+  {
+    action: z.enum(['stats', 'report', 'budgets', 'check_budget', 'usage']).describe('Governance action'),
+    days: z.number().optional().describe('Report period in days (default: 30)'),
+    user_id: z.string().optional().describe('Filter by user ID'),
+    source_id: z.string().optional().describe('Filter by source ID'),
+  },
+  async ({ action, days, user_id, source_id }) => {
+    let result: any;
+
+    switch (action) {
+      case 'stats':
+        result = { action, stats: costGov.getStats() };
+        break;
+      case 'report':
+        result = { action, report: costGov.generateCostReport(days || 30) };
+        break;
+      case 'budgets':
+        result = { action, budgets: costGov.getBudgets() };
+        break;
+      case 'check_budget':
+        result = { action, ...costGov.checkBudgetAllowsRequest(user_id || 'system', source_id || 'unknown') };
+        break;
+      case 'usage':
+        result = { action, records: costGov.getUsageRecords({ user_id, source_id, limit: 50 }) };
+        break;
+    }
+
+    return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+  }
+);
+
 // ═══════════════════════════════════════════════════════════════
 // Start stdio transport
 // ═══════════════════════════════════════════════════════════════

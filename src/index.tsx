@@ -954,6 +954,385 @@ app.get('/api/ngsiem/operations', (c) => {
 });
 
 // ═══════════════════════════════════════════════════════════════
+// DETECTION ENGINEERING MODULE
+// Detection Tuning, Recommendations, and Engineering Lifecycle
+// ═══════════════════════════════════════════════════════════════
+
+import { DetectionTuningEngine } from './engines/detection-tuning-engine';
+import { DetectionRecommendationEngine } from './engines/detection-recommendation-engine';
+import { DetectionEngineeringEngine } from './engines/detection-engineering-engine';
+import { CostGovernanceEngine } from './audit/cost-governance';
+
+// Initialize Detection Engineering Components
+const detectionTuningEngine = new DetectionTuningEngine();
+const detectionRecommendationEngine = new DetectionRecommendationEngine();
+const detectionEngineeringEngine = new DetectionEngineeringEngine();
+const costGovernance = new CostGovernanceEngine();
+
+// ─── Detection Engineering: Rule CRUD ────────────────────────────
+
+app.post('/api/detection/rules', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { name, description, language, query, severity, confidence, mitre_tactic, mitre_technique, author, required_data_sources, platform, tags } = body;
+
+    if (!name || !query || !language) {
+      return c.json({ error: 'Missing required fields: name, query, language' }, 400);
+    }
+
+    const rule = detectionEngineeringEngine.createRule({
+      name, description: description || '', language, query,
+      severity, confidence, mitre_tactic, mitre_technique,
+      author: author || 'system',
+      required_data_sources: required_data_sources || [],
+      required_fields: [],
+      tags: tags || [],
+      platform: platform || [],
+    });
+
+    // Also register in tuning engine
+    detectionTuningEngine.registerRule(rule);
+    detectionRecommendationEngine.registerExistingRule(rule);
+
+    // Track cost
+    costGovernance.trackUsage({
+      user_id: author || 'system', source_id: 'detection-engine', operation: 'create_rule',
+      tool_name: 'detection_engineering', correlation_id: `corr-${Date.now()}`, duration_ms: 5,
+    });
+
+    return c.json({ success: true, rule });
+  } catch (err) {
+    return c.json({ error: `Rule creation failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
+});
+
+app.post('/api/detection/rules/from-technique', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { technique_id, author, language } = body;
+
+    if (!technique_id) {
+      return c.json({ error: 'Missing required field: technique_id' }, 400);
+    }
+
+    const rule = detectionEngineeringEngine.createRuleFromTechnique(technique_id, author || 'system', language || 'cql');
+    if (!rule) {
+      return c.json({ error: `Technique ${technique_id} not found in database` }, 404);
+    }
+
+    detectionTuningEngine.registerRule(rule);
+    detectionRecommendationEngine.registerExistingRule(rule);
+
+    return c.json({ success: true, rule });
+  } catch (err) {
+    return c.json({ error: `Rule generation failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
+});
+
+app.get('/api/detection/rules', (c) => {
+  const status = c.req.query('status');
+  const tactic = c.req.query('tactic');
+  const language = c.req.query('language');
+
+  let rules = detectionEngineeringEngine.getAllRules();
+  if (status) rules = rules.filter(r => r.status === status);
+  if (tactic) rules = rules.filter(r => r.mitre_tactic === tactic);
+  if (language) rules = rules.filter(r => r.language === language);
+
+  return c.json({ success: true, count: rules.length, rules });
+});
+
+app.get('/api/detection/rules/:ruleId', (c) => {
+  const rule = detectionEngineeringEngine.getRule(c.req.param('ruleId'));
+  if (!rule) return c.json({ error: 'Rule not found' }, 404);
+  return c.json({ success: true, rule });
+});
+
+app.post('/api/detection/rules/:ruleId/status', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { status } = body;
+    const result = detectionEngineeringEngine.updateRuleStatus(c.req.param('ruleId'), status);
+    if (!result) return c.json({ error: 'Invalid status transition or rule not found' }, 400);
+    return c.json({ success: true, rule: result });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.post('/api/detection/rules/:ruleId/validate', (c) => {
+  const result = detectionEngineeringEngine.validateRule(c.req.param('ruleId'));
+  return c.json({ success: true, validation: result });
+});
+
+app.post('/api/detection/rules/:ruleId/deploy-check', (c) => {
+  const rule = detectionEngineeringEngine.getRule(c.req.param('ruleId'));
+  if (!rule) return c.json({ error: 'Rule not found' }, 404);
+  const validation = detectionEngineeringEngine.validateForDeployment(rule);
+  return c.json({ success: true, deployment_validation: validation });
+});
+
+// ─── Detection Engineering: Testing ──────────────────────────────
+
+app.post('/api/detection/rules/:ruleId/tests', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { name, description, test_type, test_event, expected_result, created_by } = body;
+
+    if (!name || !test_event || !expected_result) {
+      return c.json({ error: 'Missing required fields: name, test_event, expected_result' }, 400);
+    }
+
+    const testCase = detectionEngineeringEngine.addTestCase(c.req.param('ruleId'), {
+      rule_id: c.req.param('ruleId'), name,
+      description: description || '',
+      test_type: test_type || 'true_positive',
+      test_event, expected_result,
+      created_by: created_by || 'system',
+    });
+
+    if (!testCase) return c.json({ error: 'Rule not found' }, 404);
+    return c.json({ success: true, test_case: testCase });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.post('/api/detection/rules/:ruleId/run-tests', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const result = detectionEngineeringEngine.runTests(c.req.param('ruleId'), (body as any).run_by || 'system');
+    if (!result) return c.json({ error: 'Rule not found or no test cases' }, 404);
+    return c.json({ success: true, test_result: result });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ─── Detection Engineering: Batch Operations ─────────────────────
+
+app.post('/api/detection/generate-tactic', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { tactic, author, language } = body;
+
+    if (!tactic) return c.json({ error: 'Missing required field: tactic' }, 400);
+
+    const rules = detectionEngineeringEngine.generateRulesForTactic(tactic, author || 'system', language || 'cql');
+    rules.forEach(r => {
+      detectionTuningEngine.registerRule(r);
+      detectionRecommendationEngine.registerExistingRule(r);
+    });
+
+    return c.json({ success: true, count: rules.length, rules });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.get('/api/detection/engineering/stats', (c) => {
+  return c.json({ success: true, stats: detectionEngineeringEngine.getStats() });
+});
+
+// ─── Detection Tuning ────────────────────────────────────────────
+
+app.post('/api/detection/tuning/analyze', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { rule_id, fp_examples } = body;
+
+    if (!rule_id || !fp_examples || !Array.isArray(fp_examples)) {
+      return c.json({ error: 'Missing required fields: rule_id, fp_examples (array)' }, 400);
+    }
+
+    const recommendations = detectionTuningEngine.analyzeFalsePositives(rule_id, fp_examples);
+    return c.json({ success: true, rule_id, recommendation_count: recommendations.length, recommendations });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.post('/api/detection/tuning/apply', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { rule_id, recommendation, applied_by } = body;
+
+    if (!rule_id || !recommendation) {
+      return c.json({ error: 'Missing required fields: rule_id, recommendation' }, 400);
+    }
+
+    const record = detectionTuningEngine.applyTuning(rule_id, recommendation, applied_by || 'system');
+    if (!record) return c.json({ error: 'Rule not found or tuning failed' }, 400);
+    return c.json({ success: true, tuning_record: record });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.post('/api/detection/tuning/rollback', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { tuning_id, rolled_back_by } = body;
+
+    if (!tuning_id) return c.json({ error: 'Missing required field: tuning_id' }, 400);
+
+    const success = detectionTuningEngine.rollbackTuning(tuning_id, rolled_back_by || 'system');
+    return c.json({ success, message: success ? 'Tuning rolled back' : 'Rollback failed (not found or not rollbackable)' });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.get('/api/detection/tuning/report/:ruleId', (c) => {
+  const report = detectionTuningEngine.generateTuningReport(c.req.param('ruleId'));
+  if (!report) return c.json({ error: 'Rule not found' }, 404);
+  return c.json({ success: true, report });
+});
+
+app.post('/api/detection/tuning/exclusion', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { rule_id, field, operator, value, scope, reason, created_by, expires_at } = body;
+
+    if (!rule_id || !field || !operator || !value || !reason) {
+      return c.json({ error: 'Missing required fields: rule_id, field, operator, value, reason' }, 400);
+    }
+
+    const exclusion = detectionTuningEngine.addExclusion(rule_id, {
+      rule_id, field, operator, value, scope: scope || {},
+      created_by: created_by || 'system', created_at: new Date().toISOString(),
+      expires_at, reason,
+    });
+
+    if (!exclusion) return c.json({ error: 'Rule not found or at exclusion limit' }, 400);
+    return c.json({ success: true, exclusion });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.get('/api/detection/tuning/expired-exclusions', (c) => {
+  const expired = detectionTuningEngine.getExpiredExclusions();
+  return c.json({ success: true, count: expired.length, expired });
+});
+
+app.post('/api/detection/tuning/clean-expired', (c) => {
+  const cleaned = detectionTuningEngine.cleanExpiredExclusions();
+  return c.json({ success: true, cleaned_count: cleaned });
+});
+
+app.get('/api/detection/tuning/stats', (c) => {
+  return c.json({ success: true, stats: detectionTuningEngine.getStats() });
+});
+
+app.post('/api/detection/tuning/severity-check/:ruleId', (c) => {
+  const result = detectionTuningEngine.recommendSeverityAdjustment(c.req.param('ruleId'));
+  if (!result) return c.json({ success: true, recommendation: null, message: 'No severity change recommended' });
+  return c.json({ success: true, recommendation: result });
+});
+
+// ─── Detection Recommendations (Gap Analysis) ───────────────────
+
+app.get('/api/detection/recommendations/coverage', (c) => {
+  const report = detectionRecommendationEngine.assessCoverage();
+  return c.json({ success: true, report });
+});
+
+app.get('/api/detection/recommendations/gaps', (c) => {
+  const count = parseInt(c.req.query('count') || '10');
+  const gaps = detectionRecommendationEngine.getTopPriorityGaps(count);
+  return c.json({ success: true, count: gaps.length, gaps });
+});
+
+app.get('/api/detection/recommendations/tactic/:tactic', (c) => {
+  const recommendations = detectionRecommendationEngine.getRecommendationsForTactic(c.req.param('tactic'));
+  return c.json({ success: true, tactic: c.req.param('tactic'), count: recommendations.length, recommendations });
+});
+
+app.get('/api/detection/recommendations/stats', (c) => {
+  return c.json({ success: true, stats: detectionRecommendationEngine.getStats() });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// COST / TOKEN GOVERNANCE LAYER
+// ═══════════════════════════════════════════════════════════════
+
+app.get('/api/governance/stats', (c) => {
+  return c.json({ success: true, stats: costGovernance.getStats() });
+});
+
+app.get('/api/governance/report', (c) => {
+  const days = parseInt(c.req.query('days') || '30');
+  const report = costGovernance.generateCostReport(days);
+  return c.json({ success: true, report });
+});
+
+app.post('/api/governance/budgets', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { name, scope_type, scope_value, period, max_api_calls, max_tokens, max_cost_usd, alert_threshold_percent, hard_limit } = body;
+
+    if (!name || !scope_type || !period || max_cost_usd === undefined) {
+      return c.json({ error: 'Missing required fields: name, scope_type, period, max_cost_usd' }, 400);
+    }
+
+    const budget = costGovernance.createBudget({
+      name, scope_type, scope_value, period,
+      max_api_calls: max_api_calls || 10000,
+      max_tokens: max_tokens || 1000000,
+      max_cost_usd,
+      alert_threshold_percent,
+      hard_limit,
+    });
+
+    return c.json({ success: true, budget });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.get('/api/governance/budgets', (c) => {
+  const budgets = costGovernance.getBudgets();
+  return c.json({ success: true, count: budgets.length, budgets });
+});
+
+app.get('/api/governance/usage', (c) => {
+  const user_id = c.req.query('user_id');
+  const source_id = c.req.query('source_id');
+  const since = c.req.query('since');
+  const limit = parseInt(c.req.query('limit') || '100');
+
+  const records = costGovernance.getUsageRecords({ user_id, source_id, since, limit });
+  return c.json({ success: true, count: records.length, records });
+});
+
+app.get('/api/governance/source-costs', (c) => {
+  const costs = costGovernance.getAllSourceCosts();
+  return c.json({ success: true, costs });
+});
+
+app.post('/api/governance/source-costs', async (c) => {
+  try {
+    const body = await c.req.json();
+    costGovernance.setSourceCost(body);
+    return c.json({ success: true, message: 'Source cost configuration updated' });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.post('/api/governance/check-budget', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { user_id, source_id } = body;
+    const result = costGovernance.checkBudgetAllowsRequest(user_id || 'system', source_id || 'unknown');
+    return c.json({ success: true, ...result });
+  } catch (err) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════
 // Schema / Tool Definitions (MCP-compatible)
 // ═══════════════════════════════════════════════════════════════
 
@@ -1031,6 +1410,62 @@ app.get('/api/tools', (c) => {
             entity_type: { type: 'string', enum: ['host', 'identity', 'detection', 'session', 'network_indicator', 'application'], description: 'Type of entity to enrich' },
             entity_value: { type: 'string', description: 'Entity identifier (hostname, username, IP, hash, etc.)' },
             include_relationships: { type: 'boolean', description: 'Include entity relationships', default: true },
+          },
+        },
+      },
+      {
+        name: 'detection_engineering',
+        description: 'Create, validate, test, and manage detection rules. Full lifecycle: draft → testing → validated → deployed. Auto-generates CQL/KQL rules from MITRE ATT&CK techniques.',
+        inputSchema: {
+          type: 'object',
+          required: ['action'],
+          properties: {
+            action: { type: 'string', enum: ['create_from_technique', 'validate', 'run_tests', 'list', 'stats', 'generate_tactic'], description: 'Engineering action to perform' },
+            technique_id: { type: 'string', description: 'MITRE technique ID (for create_from_technique)' },
+            rule_id: { type: 'string', description: 'Rule ID (for validate, run_tests)' },
+            tactic: { type: 'string', description: 'Tactic shortName (for generate_tactic, list)' },
+            language: { type: 'string', enum: ['cql', 'kql', 'sigma', 'fql'], description: 'Detection language' },
+          },
+        },
+      },
+      {
+        name: 'detection_tuning',
+        description: 'Tune existing detections to reduce false positives. Analyzes FP patterns, recommends exclusions, manages threshold adjustments, and tracks tuning history with rollback capability.',
+        inputSchema: {
+          type: 'object',
+          required: ['action'],
+          properties: {
+            action: { type: 'string', enum: ['analyze_fps', 'apply', 'rollback', 'report', 'stats', 'severity_check'], description: 'Tuning action to perform' },
+            rule_id: { type: 'string', description: 'Detection rule ID to tune' },
+            fp_examples: { type: 'array', description: 'False positive examples for analysis' },
+            tuning_id: { type: 'string', description: 'Tuning record ID (for rollback)' },
+          },
+        },
+      },
+      {
+        name: 'detection_recommendations',
+        description: 'Assess detection coverage against MITRE ATT&CK. Identifies gaps, prioritizes by threat landscape, and suggests new detections with implementation guidance.',
+        inputSchema: {
+          type: 'object',
+          required: ['action'],
+          properties: {
+            action: { type: 'string', enum: ['coverage_report', 'top_gaps', 'tactic_recommendations', 'stats'], description: 'Recommendation action' },
+            tactic: { type: 'string', description: 'Tactic shortName (for tactic_recommendations)' },
+            count: { type: 'number', description: 'Number of gaps to return', default: 10 },
+          },
+        },
+      },
+      {
+        name: 'cost_governance',
+        description: 'Track and govern API costs, token consumption, and usage across all data sources. Manage budgets, detect anomalies, and get optimization suggestions.',
+        inputSchema: {
+          type: 'object',
+          required: ['action'],
+          properties: {
+            action: { type: 'string', enum: ['stats', 'report', 'budgets', 'create_budget', 'check_budget', 'usage'], description: 'Governance action' },
+            days: { type: 'number', description: 'Report period in days', default: 30 },
+            user_id: { type: 'string', description: 'Filter by user ID' },
+            source_id: { type: 'string', description: 'Filter by source ID' },
           },
         },
       },
